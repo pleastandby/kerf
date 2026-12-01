@@ -2297,7 +2297,14 @@ namespace Kerf.Engine
         {
             if (string.IsNullOrEmpty(hex)) return Color.FromArgb((byte)(opacity * 255), 0, 0, 0);
 
-            hex = hex.Trim().TrimStart('#');
+            string trimmed = hex.Trim();
+            if (string.Equals(trimmed, "transparent", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                return Color.FromArgb(0, 0, 0, 0);
+            }
+
+            hex = trimmed.TrimStart('#');
             byte a = (byte)(Math.Max(0.0, Math.Min(1.0, opacity)) * 255);
             byte r = 0, g = 0, b = 0;
 
@@ -2326,7 +2333,7 @@ namespace Kerf.Engine
             }
             catch
             {
-                r = 13; g = 153; b = 255;
+                a = 0; r = 0; g = 0; b = 0;
             }
 
             return Color.FromArgb(a, r, g, b);

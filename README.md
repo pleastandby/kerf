@@ -25,6 +25,25 @@ Create production-grade interactive prototypes and UI widgets with full state-dr
 - **Pointer Coordinate Tracking**: Map cursor movement (canvas X/Y or normalized 0–100% relative to target layer bounds) directly to State Machine numeric inputs for dynamic eye/cursor tracking, parallax, and hover effects.
 - **Hardware & Keyboard Inputs**: Filter by specific keys (e.g. `Space`, `Enter`), gamepad buttons, or semantic accessibility actions.
 
+### 🧪 Kerf Behaviour Lab (`Design | Animate | Behaviour Lab`, `Alt+3`)
+
+**Behaviour Lab** is Kerf Studio's visual simulation, time-travel debugging, and automated testing workspace running directly on Kerf's real runtime (`KerfRuntime`, `StateMachineRuntime`, and `ConstraintsEngine`). See the full walkthrough and reference in **[docs/BEHAVIOUR_LAB.md](docs/BEHAVIOUR_LAB.md)**.
+
+- **Top Simulation, Time-Travel & Parity Bar**:
+  - **Transport & Runtime Controls**: `▶ Play` / `⏸ Pause`, `⏹ Reset`, `↻ Restart`, `⏭ +1f` single-frame step (`1/60s`), speed toggle (`1.0x` / `2.0x` / `0.5x`), and `Reduced Motion: Off/On`.
+  - **Time-Travel Debugger**: Toggle recording (`● Rec On` / `○ Rec Off`), jump to start (`⏮`), step backward/forward (`◀ Prev` / `Next ▶`), or run deterministic replay from start (`⏯ Replay`).
+  - **Runtime Parity Controls**: Displays active source (`Runtime: Editor Preview` / `.kerf` / `.kfx`), reloads editor edits (`Sync Doc`), opens exported packages (`Load .kerf/.kfx`), or cross-verifies all scenarios across `EditorPreview`, `.kerf`, and `.kfx` (`Verify Exported`).
+- **Left Panel — Scenarios & Visual Scenario Builder**:
+  - Create, duplicate, delete, and reorder saved scenarios (`+ New`, `Dup`, `Del`, `↑`, `↓`), saved with `.kerf` projects and exported inside `.kfx` packages (`behaviour-lab.json`).
+  - Build multi-step interaction sequences (`TriggerEvent`, `SetInput`, `ToggleBoolInput`, `ChangeNumberInput`, `ChangeStringInput`, `WaitDuration`, `WaitUntilState`, `PointerEvent`, `KeyInput`, `SemanticAction`, `RestartAnimation`, `ResetSimulation`, `PauseExecution`, `ResumeExecution`), add runtime assertions (`ExpectedState`, `ExpectedInputValue`, `ExpectedEvent`, `ExpectedTransition`, `AnimationCompleted`, `NoRuntimeError`), configure viewport/speed/reduced-motion/start-state overrides, and execute step-by-step (`▶ Step #N`), individually (`▶ Run`), or in isolated batches (`Run Checked`, `Run All`).
+- **Center Interactive Preview Viewport & Bottom Event Timeline**:
+  - **Live Viewport**: Switch viewport presets (`Artboard`, `1280 x 720`, `768 x 1024`, `375 x 667`) or apply custom dimensions (`W × H`, `Apply`), view live `SM: <name> | State: <state>` HUD status, zoom/fit (`-`, `%`, `+`, `Fit`), and interact directly with pointer and keyboard listeners.
+  - **Event Timeline**: Inspect chronological execution logs filtered by `All`, `Transitions`, `Inputs`, `Interactions`, `Animations`, or `Errors`, and click any recorded entry to scrub the simulation back to that exact step.
+- **Right Inspector (`State Inspector` | `Test Results` | `Compatibility`)**:
+  - **State Inspector**: Live state machine name, active state, active transition, playback status, viewport/reduced-motion status, interactive inputs & `⚡ Fire` trigger controls, recent transitions, and runtime diagnostics.
+  - **Test Results**: Per-scenario pass/fail status, step counts, assertion breakdowns, and failure details.
+  - **Compatibility**: Automated 8-variant matrix testing across `Desktop 1280x720`, `Tablet 768x1024`, `Mobile 375x667`, `Slow Speed (0.5x)`, `Fast Speed (2.0x)`, `Reduced Motion`, `Repeated Sequence (2x)`, and `Unexpected Events Prefix`.
+
 ### 🔗 Rigging & Animation Constraints Engine
 Procedural constraint solver running directly in the graphics pipeline with strength blending (0% to 100%):
 - **Transform**: Synchronize or offset position, scale, and rotation relative to target nodes.
@@ -145,6 +164,8 @@ Figma/
 ├── assets/                        # Brand Assets, Logos & Sample Packages
 │   ├── Kerf-Logo.svg              # Official Kerf logo
 │   └── kerf.ico                   # Multi-resolution application icon
+├── docs/                          # Detailed Documentation Guides
+│   └── BEHAVIOUR_LAB.md           # Full Kerf Behaviour Lab workspace, testing & debugging guide
 ├── native-windows/                # Desktop Application Source Directory
 │   ├── build.bat                  # Unified compilation script (Rust + C#)
 │   ├── KerfInstaller.cs           # Standalone Installer source
@@ -152,11 +173,12 @@ Figma/
 │   │   ├── Cargo.toml
 │   │   └── src/                   # Bézier mathematics, SIMD, winding, convex hull
 │   ├── src/                       # Desktop Application Core (C# 5.0 / WPF)
-│   │   ├── Engine/                # Direct3D GpuRenderer, ConstraintsEngine, StateMachineRuntime
-│   │   ├── Model/                 # CanonicalDocument, Migrations, CommandHistory
+│   │   ├── Engine/                # Direct3D GpuRenderer, ConstraintsEngine, StateMachineRuntime, BehaviourLab
+│   │   ├── Model/                 # CanonicalDocument, BehaviourLabModels, Migrations, CommandHistory
+│   │   ├── Runtime/               # IBehaviourRuntime, KerfRuntime, KerfPlayer, Backends
 │   │   ├── Tools/                 # BezierVectorEngine, AutoLayoutEngine
 │   │   ├── IO/                    # WebPlayerGenerator, KfxPackage, Mp4Exporter, SvgExporter
-│   │   └── UI/                    # StudioView, HomePageView, MainWindow, Dialogs
+│   │   └── UI/                    # StudioView, BehaviourLabView, HomePageView, MainWindow, Dialogs
 │   └── tests/                     # Automated Verification Test Suite (87 tests)
 │       ├── TestRunner.cs
 │       └── TestRunner.exe

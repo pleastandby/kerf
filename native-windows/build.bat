@@ -48,7 +48,7 @@ if not exist "%CORE_DLL%" (
 )
 
 echo [*] Compiling Kerf.exe with the latest icon and embedded splash image ...
-"%CSC%" /target:winexe /platform:x64 /optimize+ /win32icon:"..\assets\kerf.ico" /out:"%OUT_APP%" /resource:"..\assets\kerf.ico",Kerf.Icon /resource:"..\assets\Kerf-loading-image.png",Kerf.LoadingImage /resource:"..\assets\KerfBanner.kfx",Kerf.KerfBanner /resource:"..\packages\kerf-react\dist\kerf-runtime.iife.js",Kerf.ReactRuntime /lib:"%WPF_LIB%" /r:System.dll,System.Core.dll,System.Xaml.dll,System.Web.Extensions.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll /recurse:src\*.cs
+"%CSC%" /target:winexe /platform:x64 /optimize+ /win32icon:"..\assets\kerf.ico" /out:"%OUT_APP%" /resource:"..\assets\kerf.ico",Kerf.Icon /resource:"..\assets\Kerf-loading-image.png",Kerf.LoadingImage /resource:"..\assets\KerfBanner.kfx",Kerf.KerfBanner /resource:"..\packages\kerf-react\dist\kerf-runtime.iife.js",Kerf.ReactRuntime /lib:"%WPF_LIB%" /r:System.dll,System.Core.dll,System.Xaml.dll,System.Web.Extensions.dll,System.Security.dll,PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll /recurse:src\*.cs
 if errorlevel 1 (
     echo [FAILED] Compilation of Kerf.exe failed.
     exit /b 1

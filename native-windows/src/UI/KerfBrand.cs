@@ -10,40 +10,36 @@ using System.Windows.Media.Effects;
 namespace Kerf.UI
 {
     /// <summary>
-    /// Official Kerf Brand Identity & Color System.
-    /// Strictly constrained to the official brand palette:
-    /// Primary:
-    ///   - #46EFB1: Electric Mint / Neon Teal (Hero accent, selection, primary buttons, active badges)
-    ///   - #0A717B: Deep Cyan / Teal Accent (Hover states, interactive borders, secondary accents)
-    ///   - #0C4247: Dark Teal Slate / Pine (Panels, cards, tool shelf, secondary button fill)
-    ///   - #1E082E: Obsidian Plum / Charcoal (Deep canvas surround, main app window, root chrome)
-    /// Secondary:
-    ///   - #F6B322: Warm Amber Gold (Keyframe markers ◆, telemetry alerts, warm highlights)
+    /// Shared Kerf interface colors, typography, and control styling.
+    /// Keep the mint accent for primary actions and active states; use neutral surfaces
+    /// for the rest of the interface so the canvas and document stay in focus.
     /// </summary>
     public static class KerfBrand
     {
-        // Actual Figma UI Dark Palette Colors
-        public static readonly Color FigmaPanel = Color.FromRgb(0x2C, 0x2C, 0x2C);   // #2C2C2C (Actual Figma UI Panel)
-        public static readonly Color FigmaCanvas = Color.FromRgb(0x1E, 0x1E, 0x1E);  // #1E1E1E (Actual Figma Canvas)
-        public static readonly Color FigmaBorder = Color.FromRgb(0x38, 0x38, 0x38);  // #383838 (Actual Figma Divider)
-        public static readonly Color FigmaCard = Color.FromRgb(0x22, 0x22, 0x22);    // #222222 (Card / Sub-panel)
+        // Neutral dark surfaces with restrained separation.
+        public static readonly Color FigmaPanel = Color.FromRgb(0x24, 0x27, 0x2D);
+        public static readonly Color FigmaCanvas = Color.FromRgb(0x18, 0x1A, 0x1E);
+        public static readonly Color FigmaBorder = Color.FromRgb(0x36, 0x3B, 0x43);
+        public static readonly Color FigmaCard = Color.FromRgb(0x20, 0x23, 0x29);
 
-        // Primary Brand Colors (Light Green Accent per Button Mockup)
-        public static readonly Color Mint = Color.FromRgb(0x46, 0xEF, 0xB1);       // #46EFB1 (Light Green Accent)
-        public static readonly Color Teal = Color.FromRgb(0x0A, 0x71, 0x7B);       // #0A717B
-        public static readonly Color DarkSlate = FigmaPanel;                       // Mapped to actual Figma panel #2C2C2C
-        public static readonly Color Obsidian = FigmaCanvas;                      // Mapped to actual Figma canvas #1E1E1E
+        // Brand accents.
+        public static readonly Color Mint = Color.FromRgb(0x70, 0xD9, 0xB6);
+        public static readonly Color Teal = Color.FromRgb(0x48, 0x8F, 0x8B);
+        public static readonly Color DarkSlate = FigmaPanel;
+        public static readonly Color Obsidian = FigmaCanvas;
 
         // Secondary Palette Color
-        public static readonly Color Amber = Color.FromRgb(0xF6, 0xB3, 0x22);      // #F6B322 (Keyframes)
+        public static readonly Color Amber = Color.FromRgb(0xE2, 0xB5, 0x69);
 
         // Standard Text Colors
-        public static readonly Color TextWhite = Colors.White;
-        public static readonly Color TextBlack = Color.FromRgb(0x11, 0x18, 0x27);  // #111827 / Black for light green buttons & menu
-        public static readonly Color TextMuted = Color.FromRgb(0xB3, 0xB3, 0xB3);  // #B3B3B3 (Figma Label Gray)
-        public static readonly Color BorderSubtle = FigmaBorder;                   // #383838 (Figma Divider)
-        public static readonly Color PanelSurface = FigmaPanel;                    // #2C2C2C
-        public static readonly Color AppBackground = FigmaCanvas;                  // #1E1E1E
+        public static readonly Color TextWhite = Color.FromRgb(0xF2, 0xF4, 0xF6);
+        public static readonly Color TextBlack = Color.FromRgb(0x16, 0x1A, 0x1E);
+        public static readonly Color TextMuted = Color.FromRgb(0xA5, 0xAD, 0xB8);
+        public static readonly Color BorderSubtle = FigmaBorder;
+        public static readonly Color PanelSurface = FigmaPanel;
+        public static readonly Color AppBackground = FigmaCanvas;
+
+        public static readonly FontFamily UiFontFamily = new FontFamily("Segoe UI Variable, Segoe UI");
 
         // Brushes (Frozen for optimal WPF rendering)
         public static readonly SolidColorBrush FigmaPanelBrush = FreezeBrush(new SolidColorBrush(FigmaPanel));
@@ -53,16 +49,18 @@ namespace Kerf.UI
 
         public static readonly SolidColorBrush MintBrush = FreezeBrush(new SolidColorBrush(Mint));
         public static readonly SolidColorBrush BrandTealBrush = FreezeBrush(new SolidColorBrush(Teal));
-        public static readonly SolidColorBrush TealBrush = FigmaBorderBrush;       // Subtly dark gray Figma divider (#383838)
-        public static readonly SolidColorBrush DarkSlateBrush = FigmaPanelBrush;   // #2C2C2C
-        public static readonly SolidColorBrush ObsidianBrush = FigmaCanvasBrush;   // #1E1E1E
+        public static readonly SolidColorBrush TealBrush = FigmaBorderBrush;
+        public static readonly SolidColorBrush DarkSlateBrush = FigmaPanelBrush;
+        public static readonly SolidColorBrush ObsidianBrush = FigmaCanvasBrush;
         public static readonly SolidColorBrush AmberBrush = FreezeBrush(new SolidColorBrush(Amber));
-        public static readonly SolidColorBrush TextWhiteBrush = Brushes.White;
+        public static readonly SolidColorBrush TextWhiteBrush = FreezeBrush(new SolidColorBrush(TextWhite));
         public static readonly SolidColorBrush TextBlackBrush = FreezeBrush(new SolidColorBrush(TextBlack));
         public static readonly SolidColorBrush TextMutedBrush = FreezeBrush(new SolidColorBrush(TextMuted));
         public static readonly SolidColorBrush BorderSubtleBrush = FigmaBorderBrush;
         public static readonly SolidColorBrush PanelSurfaceBrush = FigmaPanelBrush;
         public static readonly SolidColorBrush AppBackgroundBrush = FigmaCanvasBrush;
+        public static readonly SolidColorBrush CardSurfaceBrush = FigmaCardBrush;
+        public static readonly SolidColorBrush BorderHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(0x50, 0x57, 0x61)));
 
         public static SolidColorBrush FreezeBrush(SolidColorBrush brush)
         {
@@ -101,12 +99,13 @@ namespace Kerf.UI
             var btn = new Button
             {
                 Content = text,
-                FontSize = 13,
+                FontFamily = UiFontFamily,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
-                Padding = new Thickness(16, 7, 16, 7),
+                Padding = new Thickness(16, 8, 16, 8),
                 Cursor = System.Windows.Input.Cursors.Hand,
                 Background = MintBrush,
-                Foreground = TextBlackBrush, // Black text per user instruction & button mockup
+                Foreground = TextBlackBrush,
                 BorderBrush = MintBrush,
                 BorderThickness = new Thickness(0),
                 Template = CreateRoundedButtonTemplate(cornerRadius)
@@ -114,7 +113,7 @@ namespace Kerf.UI
 
             btn.MouseEnter += (s, e) =>
             {
-                btn.Background = FreezeBrush(new SolidColorBrush(Color.FromRgb(0x62, 0xF7, 0xC0)));
+                btn.Background = FreezeBrush(new SolidColorBrush(Color.FromRgb(0x86, 0xE4, 0xC5)));
             };
             btn.MouseLeave += (s, e) =>
             {
@@ -129,31 +128,34 @@ namespace Kerf.UI
         }
 
         /// <summary>
-        /// Creates a sleek Secondary Button matching the brand specification (#2C2C2C Figma dark fill, #46EFB1 1px border, white text).
+        /// Creates a quiet secondary action using the shared neutral surface.
         /// </summary>
         public static Button CreateSecondaryButton(string text, Action onClick = null, double cornerRadius = 10)
         {
             var btn = new Button
             {
                 Content = text,
+                FontFamily = UiFontFamily,
                 FontSize = 13,
                 FontWeight = FontWeights.Medium,
-                Padding = new Thickness(16, 7, 16, 7),
+                Padding = new Thickness(14, 8, 14, 8),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                Background = FigmaPanelBrush,
-                Foreground = Brushes.White,
-                BorderBrush = MintBrush,
+                Background = CardSurfaceBrush,
+                Foreground = TextWhiteBrush,
+                BorderBrush = BorderSubtleBrush,
                 BorderThickness = new Thickness(1),
-                Template = CreateRoundedButtonTemplate(cornerRadius)
+                Template = CreateRoundedButtonTemplate(8)
             };
 
             btn.MouseEnter += (s, e) =>
             {
-                btn.Background = FigmaBorderBrush;
+                btn.Background = PanelSurfaceBrush;
+                btn.BorderBrush = BorderHoverBrush;
             };
             btn.MouseLeave += (s, e) =>
             {
-                btn.Background = FigmaPanelBrush;
+                btn.Background = CardSurfaceBrush;
+                btn.BorderBrush = BorderSubtleBrush;
             };
 
             if (onClick != null)
@@ -191,12 +193,12 @@ namespace Kerf.UI
 
                 var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
                 hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, MintBrush, "tbBorder"));
-                hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(36, 42, 58)), "tbBorder"));
+                hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, CardSurfaceBrush, "tbBorder"));
                 template.Triggers.Add(hoverTrigger);
 
                 var focusTrigger = new Trigger { Property = UIElement.IsFocusedProperty, Value = true };
                 focusTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, MintBrush, "tbBorder"));
-                focusTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(40, 48, 66)), "tbBorder"));
+                focusTrigger.Setters.Add(new Setter(Border.BackgroundProperty, PanelSurfaceBrush, "tbBorder"));
                 template.Triggers.Add(focusTrigger);
 
                 _darkRoundedTextBoxTemplate = template;
@@ -208,14 +210,15 @@ namespace Kerf.UI
         {
             if (textBox == null) return;
             textBox.Template = GetDarkRoundedTextBoxTemplate(cornerRadius);
-            textBox.Background = new SolidColorBrush(Color.FromRgb(28, 33, 46));
-            textBox.Foreground = Brushes.White;
-            textBox.CaretBrush = Brushes.White;
-            textBox.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 66, 92));
+            textBox.Background = CardSurfaceBrush;
+            textBox.Foreground = TextWhiteBrush;
+            textBox.CaretBrush = TextWhiteBrush;
+            textBox.BorderBrush = BorderSubtleBrush;
             textBox.BorderThickness = new Thickness(1);
             textBox.Padding = new Thickness(9, 2, 9, 2);
             textBox.VerticalContentAlignment = VerticalAlignment.Center;
             textBox.FontSize = fontSize;
+            textBox.FontFamily = UiFontFamily;
             textBox.MinHeight = 30;
         }
 
@@ -235,10 +238,12 @@ namespace Kerf.UI
         {
             var style = new Style(typeof(TextBox));
             style.Setters.Add(new Setter(Control.TemplateProperty, GetDarkRoundedTextBoxTemplate(cornerRadius)));
-            style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(28, 33, 46))));
-            style.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
-            style.Setters.Add(new Setter(TextBox.CaretBrushProperty, Brushes.White));
-            style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(56, 66, 92))));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, CardSurfaceBrush));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, TextWhiteBrush));
+            style.Setters.Add(new Setter(TextBox.CaretBrushProperty, TextWhiteBrush));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, BorderSubtleBrush));
+            style.Setters.Add(new Setter(Control.FontFamilyProperty, UiFontFamily));
+            style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
             style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
             style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 2, 9, 2)));
             style.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
@@ -259,8 +264,8 @@ namespace Kerf.UI
                 var tbTemplate = new ControlTemplate(typeof(ToggleButton));
                 var tbBorder = new FrameworkElementFactory(typeof(Border), "tbBorder");
                 tbBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
-                tbBorder.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(28, 33, 46)));
-                tbBorder.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(56, 66, 92)));
+                tbBorder.SetValue(Border.BackgroundProperty, CardSurfaceBrush);
+                tbBorder.SetValue(Border.BorderBrushProperty, BorderSubtleBrush);
                 tbBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
 
                 var tbGrid = new FrameworkElementFactory(typeof(Grid));
@@ -285,12 +290,12 @@ namespace Kerf.UI
 
                 var tbHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
                 tbHover.Setters.Add(new Setter(Border.BorderBrushProperty, MintBrush, "tbBorder"));
-                tbHover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(36, 42, 58)), "tbBorder"));
+                tbHover.Setters.Add(new Setter(Border.BackgroundProperty, PanelSurfaceBrush, "tbBorder"));
                 tbTemplate.Triggers.Add(tbHover);
 
                 var tbChecked = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
                 tbChecked.Setters.Add(new Setter(Border.BorderBrushProperty, MintBrush, "tbBorder"));
-                tbChecked.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(40, 48, 66)), "tbBorder"));
+                tbChecked.Setters.Add(new Setter(Border.BackgroundProperty, PanelSurfaceBrush, "tbBorder"));
                 tbTemplate.Triggers.Add(tbChecked);
 
                 // 2. ComboBox Template
@@ -327,8 +332,8 @@ namespace Kerf.UI
 
                 var popBorder = new FrameworkElementFactory(typeof(Border), "DropDownBorder");
                 popBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
-                popBorder.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(24, 28, 40)));
-                popBorder.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(56, 66, 92)));
+                popBorder.SetValue(Border.BackgroundProperty, PanelSurfaceBrush);
+                popBorder.SetValue(Border.BorderBrushProperty, BorderSubtleBrush);
                 popBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
                 popBorder.SetValue(Border.PaddingProperty, new Thickness(4));
                 popBorder.SetValue(FrameworkElement.MaxHeightProperty, 240.0);
@@ -343,7 +348,7 @@ namespace Kerf.UI
                     ShadowDepth = 6,
                     Direction = 270,
                     Color = Colors.Black,
-                    Opacity = 0.65
+                    Opacity = 0.32
                 };
                 popBorder.SetValue(UIElement.EffectProperty, popShadow);
 
@@ -363,8 +368,9 @@ namespace Kerf.UI
 
                 // 3. ComboBoxItem Style
                 _darkComboItemStyle = new Style(typeof(ComboBoxItem));
-                _darkComboItemStyle.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
-                _darkComboItemStyle.Setters.Add(new Setter(Control.FontSizeProperty, 11.5));
+                _darkComboItemStyle.Setters.Add(new Setter(Control.ForegroundProperty, TextWhiteBrush));
+                _darkComboItemStyle.Setters.Add(new Setter(Control.FontFamilyProperty, UiFontFamily));
+                _darkComboItemStyle.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
                 _darkComboItemStyle.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
 
                 var itemTemplate = new ControlTemplate(typeof(ComboBoxItem));
@@ -380,12 +386,11 @@ namespace Kerf.UI
                 itemTemplate.VisualTree = itemBorder;
 
                 var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-                hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(42, 50, 72)), "ItemBorder"));
-                hoverTrigger.Setters.Add(new Setter(Control.ForegroundProperty, MintBrush));
+                hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, CardSurfaceBrush, "ItemBorder"));
                 itemTemplate.Triggers.Add(hoverTrigger);
 
                 var selTrigger = new Trigger { Property = ComboBoxItem.IsSelectedProperty, Value = true };
-                selTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(56, 66, 92)), "ItemBorder"));
+                selTrigger.Setters.Add(new Setter(Border.BackgroundProperty, BorderSubtleBrush, "ItemBorder"));
                 selTrigger.Setters.Add(new Setter(Control.ForegroundProperty, MintBrush));
                 itemTemplate.Triggers.Add(selTrigger);
 
@@ -394,9 +399,11 @@ namespace Kerf.UI
 
             combo.Template = _darkComboTemplate;
             combo.ItemContainerStyle = _darkComboItemStyle;
-            combo.Foreground = Brushes.White;
-            combo.Background = new SolidColorBrush(Color.FromRgb(28, 33, 46));
-            combo.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 66, 92));
+            combo.Foreground = TextWhiteBrush;
+            combo.Background = CardSurfaceBrush;
+            combo.BorderBrush = BorderSubtleBrush;
+            combo.FontFamily = UiFontFamily;
+            combo.FontSize = 13;
             combo.Height = 28;
             combo.Cursor = Cursors.Hand;
         }
@@ -409,7 +416,8 @@ namespace Kerf.UI
                 Height = height,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = margin,
-                FontSize = 11.5
+                FontSize = 13,
+                FontFamily = UiFontFamily
             };
             ApplyDarkRoundedComboBoxStyle(combo);
             return combo;
@@ -422,12 +430,109 @@ namespace Kerf.UI
             ApplyDarkRoundedComboBoxStyle(dummy, cornerRadius);
             style.Setters.Add(new Setter(Control.TemplateProperty, _darkComboTemplate));
             style.Setters.Add(new Setter(ItemsControl.ItemContainerStyleProperty, _darkComboItemStyle));
-            style.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.White));
-            style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Color.FromRgb(28, 33, 46))));
-            style.Setters.Add(new Setter(Control.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(56, 66, 92))));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, TextWhiteBrush));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, CardSurfaceBrush));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, BorderSubtleBrush));
+            style.Setters.Add(new Setter(Control.FontFamilyProperty, UiFontFamily));
+            style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
             style.Setters.Add(new Setter(FrameworkElement.HeightProperty, 28.0));
             style.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
             return style;
+        }
+
+        private static ControlTemplate _darkContextMenuTemplate;
+        private static ControlTemplate _darkMenuItemTemplate;
+        private static ControlTemplate _darkMenuSeparatorTemplate;
+        private static readonly SolidColorBrush MenuItemHoverBrush = FreezeBrush(new SolidColorBrush(Color.FromRgb(0x2E, 0x33, 0x3D)));
+
+        public static void ApplyDarkContextMenuStyle(ContextMenu menu, double cornerRadius = 10)
+        {
+            if (menu == null) return;
+            if (_darkContextMenuTemplate == null)
+            {
+                var template = new ControlTemplate(typeof(ContextMenu));
+                var border = new FrameworkElementFactory(typeof(Border));
+                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(cornerRadius));
+                border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+                border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+                border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+                border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+                border.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+
+                var itemsPresenter = new FrameworkElementFactory(typeof(ItemsPresenter));
+                itemsPresenter.SetValue(KeyboardNavigation.DirectionalNavigationProperty, KeyboardNavigationMode.Cycle);
+                border.AppendChild(itemsPresenter);
+
+                template.VisualTree = border;
+                _darkContextMenuTemplate = template;
+            }
+
+            menu.Background = PanelSurfaceBrush;
+            menu.Foreground = TextWhiteBrush;
+            menu.BorderBrush = BorderSubtleBrush;
+            menu.BorderThickness = new Thickness(1);
+            menu.Padding = new Thickness(5);
+            menu.FontFamily = UiFontFamily;
+            menu.FontSize = 13;
+            menu.SnapsToDevicePixels = true;
+            menu.Template = _darkContextMenuTemplate;
+        }
+
+        public static void ApplyDarkMenuItemStyle(MenuItem item)
+        {
+            if (item == null) return;
+            if (_darkMenuItemTemplate == null)
+            {
+                var template = new ControlTemplate(typeof(MenuItem));
+                var itemBorder = new FrameworkElementFactory(typeof(Border), "ItemBorder");
+                itemBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+                itemBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+                itemBorder.SetValue(Border.MarginProperty, new Thickness(1));
+                itemBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+                itemBorder.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+
+                var headerPresenter = new FrameworkElementFactory(typeof(ContentPresenter));
+                headerPresenter.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+                headerPresenter.SetValue(System.Windows.Documents.TextElement.ForegroundProperty, new TemplateBindingExtension(Control.ForegroundProperty));
+                headerPresenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+                headerPresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+                itemBorder.AppendChild(headerPresenter);
+
+                template.VisualTree = itemBorder;
+
+                var hoverTrigger = new MultiTrigger();
+                hoverTrigger.Conditions.Add(new Condition(MenuItem.IsHighlightedProperty, true));
+                hoverTrigger.Conditions.Add(new Condition(UIElement.IsEnabledProperty, true));
+                hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, MenuItemHoverBrush, "ItemBorder"));
+                template.Triggers.Add(hoverTrigger);
+
+                _darkMenuItemTemplate = template;
+            }
+
+            item.Template = _darkMenuItemTemplate;
+            item.FontFamily = UiFontFamily;
+            item.SnapsToDevicePixels = true;
+            if (item.IsEnabled)
+            {
+                item.Cursor = Cursors.Hand;
+            }
+        }
+
+        public static Separator CreateDarkMenuSeparator()
+        {
+            if (_darkMenuSeparatorTemplate == null)
+            {
+                var template = new ControlTemplate(typeof(Separator));
+                var line = new FrameworkElementFactory(typeof(Border));
+                line.SetValue(FrameworkElement.HeightProperty, 1.0);
+                line.SetValue(FrameworkElement.MarginProperty, new Thickness(8, 4, 8, 4));
+                line.SetValue(Border.BackgroundProperty, BorderSubtleBrush);
+                line.SetValue(UIElement.SnapsToDevicePixelsProperty, true);
+                template.VisualTree = line;
+                _darkMenuSeparatorTemplate = template;
+            }
+
+            return new Separator { Template = _darkMenuSeparatorTemplate };
         }
 
         #endregion

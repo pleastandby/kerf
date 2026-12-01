@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -10,17 +11,47 @@ using Kerf.Model;
 
 namespace Kerf.Runtime
 {
-    public class KerfRuntime
+    public class KerfRuntime : IBehaviourRuntime
     {
+        private sealed class LayerRestSnapshot
+        {
+            public double Opacity;
+            public double CornerRadius;
+            public double CornerRadiusTopLeft;
+            public double CornerRadiusTopRight;
+            public double CornerRadiusBottomRight;
+            public double CornerRadiusBottomLeft;
+            public double StrokeWidth;
+            public double StrokeTrimStart;
+            public double StrokeTrimEnd;
+            public double StrokeTrimOffset;
+            public double StrokeTaperStart;
+            public double StrokeTaperEnd;
+            public bool HasStroke;
+            public VectorGeometry Geometry;
+        }
+
         private KerfDocument _document;
         private StateMachineRuntime _stateMachineRuntime;
         private Clip _activeClip;
         private ClipInstance _clipInstance;
         private readonly Dictionary<uint, VectorGeometry> _restGeometryById = new Dictionary<uint, VectorGeometry>();
+        private readonly Dictionary<string, LayerRestSnapshot> _restPoseByLayerId = new Dictionary<string, LayerRestSnapshot>(StringComparer.Ordinal);
+        private readonly List<string> _runtimeErrors = new List<string>();
+        private readonly List<string> _eventHistory = new List<string>();
+        private readonly RenderPose _scratchPose = new RenderPose();
         private double _currentTime;
         private int _lastReportedState = -1;
+        private bool _isPlaying;
+        private double _playbackSpeed = 1.0;
+        private bool _reducedMotion = false;
+        private double _viewportWidth = 800.0;
+        private double _viewportHeight = 600.0;
+        private bool _clipCompletedNotified = false;
 
         public event EventHandler<string> StateChanged;
+        public event EventHandler<StateMachineDiagnosticEventArgs> RuntimeDiagnostic;
+        public event EventHandler<StateMachineAnimationEventArgs> AnimationLifecycle;
 
         public KerfDocument Document
         {
@@ -42,9 +73,59 @@ namespace Kerf.Runtime
             get { return _activeClip; }
         }
 
+        public bool IsPlaying
+        {
+            get { return _isPlaying; }
+        }
+
+        public double PlaybackSpeed
+        {
+            get { return _playbackSpeed; }
+            set
+            {
+                if (double.IsNaN(value) || double.IsInfinity(value)) _playbackSpeed = 1.0;
+                else _playbackSpeed = Math.Max(0.05, Math.Min(10.0, value));
+            }
+        }
+
+        public bool ReducedMotion
+        {
+            get { return _reducedMotion; }
+            set
+            {
+                _reducedMotion = value;
+                if (_stateMachineRuntime != null) _stateMachineRuntime.ReducedMotion = value;
+            }
+        }
+
+        public double ViewportWidth
+        {
+            get { return _viewportWidth; }
+        }
+
+        public double ViewportHeight
+        {
+            get { return _viewportHeight; }
+        }
+
         public KerfRuntime()
         {
             _currentTime = 0.0;
+        }
+
+        public void LoadFile(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath))
+            {
+                throw new ArgumentNullException("filePath");
+            }
+            if (!File.Exists(filePath))
+            {
+                throw new FileNotFoundException("Kerf file not found: " + filePath);
+            }
+
+            KerfDocument doc = StorageManager.LoadDocument(filePath);
+            LoadDocument(doc);
         }
 
         public void LoadPackage(string kfxFilePath)
@@ -69,18 +150,34 @@ namespace Kerf.Runtime
                 throw new ArgumentNullException("doc");
             }
 
+            UnsubscribeStateMachineEvents();
+
             _document = doc;
             _currentTime = 0.0;
             _lastReportedState = -1;
+            _clipCompletedNotified = false;
+            _isPlaying = false;
             _restGeometryById.Clear();
+            _restPoseByLayerId.Clear();
+            _runtimeErrors.Clear();
+            _eventHistory.Clear();
 
             Page documentPage = _document.GetActivePage();
             if (documentPage != null)
             {
                 foreach (LayerNode layer in documentPage.GetAllLayersFlat())
                 {
-                    if (layer == null || layer.Type != ElementType.Path) continue;
-                    _restGeometryById[PropertyBinder.GetNumericNodeId(layer.Id)] = layer.Geometry != null ? layer.Geometry.Clone() : null;
+                    if (layer == null) continue;
+                    CaptureRestPoseForLayer(layer);
+                    if (layer.Type == ElementType.Frame && layer.Width > 0 && layer.Height > 0 && _viewportWidth == 800.0 && _viewportHeight == 600.0)
+                    {
+                        _viewportWidth = layer.Width;
+                        _viewportHeight = layer.Height;
+                    }
+                    if (layer.Type == ElementType.Path)
+                    {
+                        _restGeometryById[PropertyBinder.GetNumericNodeId(layer.Id)] = layer.Geometry != null ? layer.Geometry.Clone() : null;
+                    }
                 }
             }
 
@@ -95,6 +192,9 @@ namespace Kerf.Runtime
                     _document.Animation.StateMachine.Layers.Count > 0)
                 {
                     _stateMachineRuntime = new StateMachineRuntime(_document.Animation.StateMachine, clips);
+                    _stateMachineRuntime.ReducedMotion = _reducedMotion;
+                    _stateMachineRuntime.RestPose = BuildNumericRestPose();
+                    SubscribeStateMachineEvents();
                 }
                 else
                 {
@@ -106,6 +206,7 @@ namespace Kerf.Runtime
                     _activeClip = clips.FirstOrDefault(c => c.Id == _document.Animation.ActiveClipId);
                     if (_activeClip == null) _activeClip = clips[0];
                     _clipInstance = new ClipInstance(0);
+                    _clipInstance.Time = _activeClip.GetNormalizedWorkAreaStart();
                 }
                 else
                 {
@@ -121,6 +222,122 @@ namespace Kerf.Runtime
             }
         }
 
+        private void CaptureRestPoseForLayer(LayerNode layer)
+        {
+            if (layer == null || string.IsNullOrEmpty(layer.Id)) return;
+            var snap = new LayerRestSnapshot
+            {
+                Opacity = layer.Opacity,
+                CornerRadius = layer.CornerRadius,
+                CornerRadiusTopLeft = layer.CornerRadiusTopLeft,
+                CornerRadiusTopRight = layer.CornerRadiusTopRight,
+                CornerRadiusBottomRight = layer.CornerRadiusBottomRight,
+                CornerRadiusBottomLeft = layer.CornerRadiusBottomLeft,
+                Geometry = layer.Geometry != null ? layer.Geometry.Clone() : null
+            };
+            if (layer.Strokes != null && layer.Strokes.Count > 0 && layer.Strokes[0] != null)
+            {
+                var st = layer.Strokes[0];
+                snap.HasStroke = true;
+                snap.StrokeWidth = st.Width;
+                snap.StrokeTrimStart = st.TrimStart;
+                snap.StrokeTrimEnd = st.TrimEnd;
+                snap.StrokeTrimOffset = st.TrimOffset;
+                snap.StrokeTaperStart = st.TaperStart;
+                snap.StrokeTaperEnd = st.TaperEnd;
+            }
+            _restPoseByLayerId[layer.Id] = snap;
+        }
+
+        private Dictionary<uint, Dictionary<ushort, double>> BuildNumericRestPose()
+        {
+            var rest = new Dictionary<uint, Dictionary<ushort, double>>();
+            if (_document == null) return rest;
+            Page page = _document.GetActivePage();
+            if (page == null) return rest;
+            foreach (LayerNode layer in page.GetAllLayersFlat())
+            {
+                if (layer == null || string.IsNullOrEmpty(layer.Id)) continue;
+                uint id = PropertyBinder.GetNumericNodeId(layer.Id);
+                var dict = new Dictionary<ushort, double>();
+                dict[(ushort)PropKey.X] = layer.X;
+                dict[(ushort)PropKey.Y] = layer.Y;
+                dict[(ushort)PropKey.Width] = layer.Width;
+                dict[(ushort)PropKey.Height] = layer.Height;
+                dict[(ushort)PropKey.VisualWidth] = layer.Width;
+                dict[(ushort)PropKey.VisualHeight] = layer.Height;
+                dict[(ushort)PropKey.Rotation] = layer.Rotation;
+                dict[(ushort)PropKey.Opacity] = layer.Opacity;
+                dict[(ushort)PropKey.CornerRadius] = layer.CornerRadius;
+                dict[(ushort)PropKey.ScaleX] = 1.0;
+                dict[(ushort)PropKey.ScaleY] = 1.0;
+                dict[(ushort)PropKey.AnchorX] = 0.5;
+                dict[(ushort)PropKey.AnchorY] = 0.5;
+                rest[id] = dict;
+            }
+            return rest;
+        }
+
+        private void SubscribeStateMachineEvents()
+        {
+            if (_stateMachineRuntime == null) return;
+            _stateMachineRuntime.DiagnosticOccurred += OnStateMachineDiagnostic;
+            _stateMachineRuntime.EventReported += OnStateMachineEventReported;
+            _stateMachineRuntime.TransitionCompleted += OnStateMachineTransitionCompleted;
+            _stateMachineRuntime.AnimationLifecycle += OnStateMachineAnimationLifecycle;
+        }
+
+        private void UnsubscribeStateMachineEvents()
+        {
+            if (_stateMachineRuntime == null) return;
+            _stateMachineRuntime.DiagnosticOccurred -= OnStateMachineDiagnostic;
+            _stateMachineRuntime.EventReported -= OnStateMachineEventReported;
+            _stateMachineRuntime.TransitionCompleted -= OnStateMachineTransitionCompleted;
+            _stateMachineRuntime.AnimationLifecycle -= OnStateMachineAnimationLifecycle;
+        }
+
+        private void OnStateMachineDiagnostic(object sender, StateMachineDiagnosticEventArgs e)
+        {
+            if (e == null) return;
+            if (e.IsError)
+            {
+                _runtimeErrors.Add(string.Format("[{0}] {1}", e.Code, e.Message));
+            }
+            if (RuntimeDiagnostic != null)
+            {
+                RuntimeDiagnostic(this, e);
+            }
+        }
+
+        private void OnStateMachineEventReported(object sender, string eventName)
+        {
+            if (!string.IsNullOrEmpty(eventName))
+            {
+                _eventHistory.Add(eventName);
+                if (_eventHistory.Count > 512) _eventHistory.RemoveAt(0);
+            }
+        }
+
+        private void OnStateMachineTransitionCompleted(object sender, StateMachineTransitionEventArgs e)
+        {
+            if (e != null && e.LayerIndex == 0 && !string.IsNullOrEmpty(e.ToStateName))
+            {
+                _lastReportedState = e.ToStateIndex;
+                if (StateChanged != null)
+                {
+                    StateChanged(this, e.ToStateName);
+                }
+            }
+        }
+
+        private void OnStateMachineAnimationLifecycle(object sender, StateMachineAnimationEventArgs e)
+        {
+            if (e != null && AnimationLifecycle != null)
+            {
+                AnimationLifecycle(this, e);
+            }
+        }
+
         public void SetActiveClip(uint clipId)
         {
             if (_document != null && _document.Animation != null && _document.Animation.Clips != null)
@@ -130,6 +347,8 @@ namespace Kerf.Runtime
                 {
                     _activeClip = clip;
                     _clipInstance = new ClipInstance(0);
+                    _clipInstance.Time = clip.GetNormalizedWorkAreaStart();
+                    _clipCompletedNotified = false;
                 }
             }
         }
@@ -144,6 +363,468 @@ namespace Kerf.Runtime
                 {
                     _activeClip = clip;
                     _clipInstance = new ClipInstance(0);
+                    _clipInstance.Time = clip.GetNormalizedWorkAreaStart();
+                    _clipCompletedNotified = false;
+                }
+            }
+        }
+
+        public void Start()
+        {
+            _isPlaying = true;
+            Update(0.0, _scratchPose);
+        }
+
+        public void Pause()
+        {
+            _isPlaying = false;
+        }
+
+        public void Resume()
+        {
+            _isPlaying = true;
+        }
+
+        public void Reset()
+        {
+            _isPlaying = false;
+            _currentTime = 0.0;
+            _lastReportedState = -1;
+            _clipCompletedNotified = false;
+            _runtimeErrors.Clear();
+            _eventHistory.Clear();
+            RestoreAllRestPoses();
+            if (_stateMachineRuntime != null)
+            {
+                _stateMachineRuntime.Reset();
+                _stateMachineRuntime.ReportedEvents.Clear();
+            }
+            if (_activeClip != null)
+            {
+                _clipInstance = new ClipInstance(0);
+                _clipInstance.Time = _activeClip.GetNormalizedWorkAreaStart();
+            }
+            Update(0.0, _scratchPose);
+        }
+
+        public void RestartAnimation()
+        {
+            _clipCompletedNotified = false;
+            if (_activeClip != null)
+            {
+                _clipInstance = new ClipInstance(0);
+                _clipInstance.Time = _activeClip.GetNormalizedWorkAreaStart();
+            }
+            if (_stateMachineRuntime != null && _stateMachineRuntime.Definition != null && _stateMachineRuntime.LayerRuntimes != null)
+            {
+                for (int i = 0; i < _stateMachineRuntime.LayerRuntimes.Count && i < _stateMachineRuntime.Definition.Layers.Count; i++)
+                {
+                    var layerDef = _stateMachineRuntime.Definition.Layers[i];
+                    var layerRt = _stateMachineRuntime.LayerRuntimes[i];
+                    if (layerDef == null || layerRt == null) continue;
+                    layerRt.TimeInCurrentState = 0.0;
+                    layerRt.OneShotCompletedNotified = false;
+                    layerRt.IsFinished = false;
+                    if (layerRt.CurTime != null)
+                    {
+                        double startTime = 0.0;
+                        if (layerRt.CurrentState >= 0 && layerRt.CurrentState < layerDef.States.Count)
+                        {
+                            var st = layerDef.States[layerRt.CurrentState];
+                            if (st != null && st.Kind == StateKind.Animation && st.ClipIndex >= 0 && st.ClipIndex < _stateMachineRuntime.Clips.Count)
+                            {
+                                startTime = _stateMachineRuntime.Clips[st.ClipIndex].GetNormalizedWorkAreaStart();
+                            }
+                        }
+                        layerRt.CurTime.Time = startTime;
+                        layerRt.CurTime.Direction = 1;
+                    }
+                }
+            }
+            Update(0.0, _scratchPose);
+        }
+
+        public void Step(double dt)
+        {
+            Update(dt, _scratchPose);
+        }
+
+        public bool TriggerEvent(string name)
+        {
+            if (_stateMachineRuntime == null)
+            {
+                RecordError("MISSING_STATE_MACHINE", string.Format("Cannot trigger event '{0}': no active state machine.", name));
+                return false;
+            }
+            string error;
+            if (_stateMachineRuntime.TryFireTrigger(name, out error))
+            {
+                _eventHistory.Add("Trigger:" + name);
+                return true;
+            }
+            return false;
+        }
+
+        public bool SetInput(string name, object value)
+        {
+            if (_stateMachineRuntime == null)
+            {
+                RecordError("MISSING_STATE_MACHINE", string.Format("Cannot set input '{0}': no active state machine.", name));
+                return false;
+            }
+            string error;
+            return _stateMachineRuntime.TrySetInputValue(name, value, out error);
+        }
+
+        public bool DispatchPointerEvent(string layerTarget, PointerEventKind kind, System.Windows.Point? canvasPt = null)
+        {
+            if (_stateMachineRuntime == null)
+            {
+                RecordError("MISSING_STATE_MACHINE", string.Format("Cannot dispatch pointer event '{0}': no active state machine.", kind));
+                return false;
+            }
+            uint targetId = 0u;
+            Rect? targetBounds = null;
+            if (!string.IsNullOrEmpty(layerTarget) && !string.Equals(layerTarget, "Canvas", StringComparison.OrdinalIgnoreCase))
+            {
+                LayerNode layer = FindLayerByIdOrName(layerTarget);
+                if (layer == null)
+                {
+                    RecordError("MISSING_TARGET_LAYER", string.Format("Target layer '{0}' not found for pointer event '{1}'.", layerTarget, kind));
+                    return false;
+                }
+                targetId = PropertyBinder.GetNumericNodeId(layer.Id);
+                targetBounds = new Rect(layer.X, layer.Y, Math.Max(1.0, layer.Width), Math.Max(1.0, layer.Height));
+            }
+            _stateMachineRuntime.OnPointerEvent(new List<uint> { targetId }, kind, canvasPt, targetBounds, null);
+            _eventHistory.Add(string.Format("{0}:{1}", kind, string.IsNullOrEmpty(layerTarget) ? "Canvas" : layerTarget));
+            return true;
+        }
+
+        public void DispatchKeyDown(string keyName)
+        {
+            if (_stateMachineRuntime == null)
+            {
+                RecordError("MISSING_STATE_MACHINE", string.Format("Cannot dispatch key '{0}': no active state machine.", keyName));
+                return;
+            }
+            _stateMachineRuntime.OnKeyDown(keyName);
+            _eventHistory.Add("Key:" + keyName);
+        }
+
+        public void DispatchTextInput(string text)
+        {
+            if (_stateMachineRuntime == null)
+            {
+                RecordError("MISSING_STATE_MACHINE", "Cannot dispatch text input: no active state machine.");
+                return;
+            }
+            _stateMachineRuntime.OnTextInput(text);
+            _eventHistory.Add("Text:" + text);
+        }
+
+        public void DispatchSemanticAction(string actionName, string targetLayer = null)
+        {
+            if (_stateMachineRuntime == null)
+            {
+                RecordError("MISSING_STATE_MACHINE", string.Format("Cannot dispatch semantic action '{0}': no active state machine.", actionName));
+                return;
+            }
+            uint targetId = 0u;
+            if (!string.IsNullOrEmpty(targetLayer))
+            {
+                LayerNode layer = FindLayerByIdOrName(targetLayer);
+                if (layer != null) targetId = PropertyBinder.GetNumericNodeId(layer.Id);
+            }
+            _stateMachineRuntime.OnSemanticAction(actionName, targetId);
+            _eventHistory.Add("Semantic:" + actionName);
+        }
+
+        public void SetViewportSize(double width, double height)
+        {
+            if (!double.IsNaN(width) && !double.IsInfinity(width) && width > 0.0)
+                _viewportWidth = width;
+            if (!double.IsNaN(height) && !double.IsInfinity(height) && height > 0.0)
+                _viewportHeight = height;
+        }
+
+        public string GetCurrentState()
+        {
+            if (_stateMachineRuntime == null ||
+                _stateMachineRuntime.Definition == null ||
+                _stateMachineRuntime.Definition.Layers == null ||
+                _stateMachineRuntime.LayerRuntimes == null ||
+                _stateMachineRuntime.Definition.Layers.Count == 0 ||
+                _stateMachineRuntime.LayerRuntimes.Count == 0)
+            {
+                return _activeClip != null ? _activeClip.Name : string.Empty;
+            }
+
+            var layerDef = _stateMachineRuntime.Definition.Layers[0];
+            var layerRt = _stateMachineRuntime.LayerRuntimes[0];
+            if (layerDef == null || layerDef.States == null || layerRt == null) return string.Empty;
+            if (layerRt.CurrentState >= 0 && layerRt.CurrentState < layerDef.States.Count && layerDef.States[layerRt.CurrentState] != null)
+            {
+                return layerDef.States[layerRt.CurrentState].Name;
+            }
+            return string.Empty;
+        }
+
+        public IDictionary<string, object> GetInputs()
+        {
+            var dict = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+            if (_stateMachineRuntime == null || _stateMachineRuntime.Definition == null) return dict;
+
+            if (_stateMachineRuntime.Definition.Inputs != null)
+            {
+                for (int i = 0; i < _stateMachineRuntime.Definition.Inputs.Count; i++)
+                {
+                    MachineInput inp = _stateMachineRuntime.Definition.Inputs[i];
+                    if (inp == null || inp.Kind == InputKind.Folder || string.IsNullOrEmpty(inp.Name)) continue;
+                    if (inp.Kind == InputKind.Bool) dict[inp.Name] = inp.Value > 0.5;
+                    else if (inp.Kind == InputKind.Trigger) dict[inp.Name] = inp.Fired;
+                    else dict[inp.Name] = inp.Value;
+                }
+            }
+
+            if (_stateMachineRuntime.Definition.ViewModelProperties != null && _stateMachineRuntime.ViewModel != null)
+            {
+                for (int i = 0; i < _stateMachineRuntime.Definition.ViewModelProperties.Count; i++)
+                {
+                    var prop = _stateMachineRuntime.Definition.ViewModelProperties[i];
+                    if (prop == null || string.IsNullOrEmpty(prop.Name) || dict.ContainsKey(prop.Name)) continue;
+                    if (prop.Kind == ViewModelPropertyKind.Text)
+                    {
+                        dict[prop.Name] = _stateMachineRuntime.ViewModel.GetText(prop.Name);
+                    }
+                    else if (prop.Kind == ViewModelPropertyKind.Boolean)
+                    {
+                        dict[prop.Name] = _stateMachineRuntime.ViewModel.GetBool(prop.Name);
+                    }
+                    else
+                    {
+                        double num;
+                        bool fired;
+                        if (_stateMachineRuntime.ViewModel.TryGetNumber(prop.Name, out num, out fired))
+                        {
+                            dict[prop.Name] = prop.Kind == ViewModelPropertyKind.Trigger ? (object)fired : num;
+                        }
+                    }
+                }
+            }
+            return dict;
+        }
+
+        public IList<string> GetEventHistory()
+        {
+            var list = new List<string>(_eventHistory);
+            if (_stateMachineRuntime != null && _stateMachineRuntime.ReportedEvents != null)
+            {
+                for (int i = 0; i < _stateMachineRuntime.ReportedEvents.Count; i++)
+                {
+                    string ev = _stateMachineRuntime.ReportedEvents[i];
+                    if (!string.IsNullOrEmpty(ev)) list.Add(ev);
+                }
+            }
+            return list;
+        }
+
+        public IList<string> GetRuntimeErrors()
+        {
+            return new List<string>(_runtimeErrors);
+        }
+
+        public BehaviourRuntimeSnapshot GetRuntimeSnapshot()
+        {
+            var snap = new BehaviourRuntimeSnapshot
+            {
+                PlaybackStatus = _isPlaying ? "Playing" : "Paused",
+                CurrentTime = _currentTime,
+                PlaybackSpeed = _playbackSpeed,
+                ReducedMotion = _reducedMotion,
+                ViewportWidth = _viewportWidth,
+                ViewportHeight = _viewportHeight,
+                RuntimeErrors = new List<string>(_runtimeErrors),
+                ReportedEvents = new List<string>(GetEventHistory())
+            };
+
+            if (_stateMachineRuntime != null && _stateMachineRuntime.Definition != null)
+            {
+                snap.StateMachineName = _stateMachineRuntime.Definition.Name ?? "StateMachine";
+                snap.IsFinished = _stateMachineRuntime.IsFinished;
+
+                if (_stateMachineRuntime.Definition.Layers != null && _stateMachineRuntime.LayerRuntimes != null)
+                {
+                    for (int i = 0; i < _stateMachineRuntime.Definition.Layers.Count && i < _stateMachineRuntime.LayerRuntimes.Count; i++)
+                    {
+                        var layerDef = _stateMachineRuntime.Definition.Layers[i];
+                        var layerRt = _stateMachineRuntime.LayerRuntimes[i];
+                        if (layerDef == null || layerRt == null) continue;
+
+                        string stateName = string.Empty;
+                        if (layerDef.States != null && layerRt.CurrentState >= 0 && layerRt.CurrentState < layerDef.States.Count && layerDef.States[layerRt.CurrentState] != null)
+                        {
+                            stateName = layerDef.States[layerRt.CurrentState].Name;
+                        }
+
+                        string transText = string.Empty;
+                        double transProgress = 0.0;
+                        if (layerRt.ActiveTransition != null && layerDef.States != null)
+                        {
+                            string toName = (layerRt.ActiveTransition.ToState >= 0 && layerRt.ActiveTransition.ToState < layerDef.States.Count && layerDef.States[layerRt.ActiveTransition.ToState] != null)
+                                ? layerDef.States[layerRt.ActiveTransition.ToState].Name : "?";
+                            transText = string.Format("{0} -> {1}", stateName, toName);
+                            transProgress = Math.Max(0.0, Math.Min(1.0, layerRt.ActiveTransition.Elapsed / Math.Max(0.001, layerRt.ActiveTransition.Duration)));
+                        }
+
+                        var layerSnap = new BehaviourLayerStateSnapshot
+                        {
+                            LayerIndex = i,
+                            LayerName = layerDef.Name ?? ("Layer " + i),
+                            ActiveState = stateName,
+                            ActiveTransition = transText,
+                            TransitionProgress = transProgress,
+                            IsFinished = layerRt.IsFinished,
+                            TimeInState = layerRt.TimeInCurrentState
+                        };
+                        snap.Layers.Add(layerSnap);
+
+                        if (i == 0)
+                        {
+                            snap.ActiveState = stateName;
+                            snap.ActiveTransition = transText;
+                            snap.TransitionProgress = transProgress;
+                        }
+                    }
+                }
+
+                if (_stateMachineRuntime.Definition.Inputs != null)
+                {
+                    for (int i = 0; i < _stateMachineRuntime.Definition.Inputs.Count; i++)
+                    {
+                        var inp = _stateMachineRuntime.Definition.Inputs[i];
+                        if (inp == null || inp.Kind == InputKind.Folder) continue;
+                        object val = inp.Kind == InputKind.Bool
+                            ? (object)(inp.Value > 0.5)
+                            : inp.Kind == InputKind.Trigger
+                                ? (object)inp.Fired
+                                : (object)inp.Value;
+                        snap.Inputs.Add(new BehaviourInputSnapshot
+                        {
+                            Name = inp.Name,
+                            Kind = inp.Kind.ToString(),
+                            Value = val,
+                            IsViewModel = false
+                        });
+                    }
+                }
+
+                if (_stateMachineRuntime.Definition.ViewModelProperties != null && _stateMachineRuntime.ViewModel != null)
+                {
+                    for (int i = 0; i < _stateMachineRuntime.Definition.ViewModelProperties.Count; i++)
+                    {
+                        var prop = _stateMachineRuntime.Definition.ViewModelProperties[i];
+                        if (prop == null || string.IsNullOrEmpty(prop.Name)) continue;
+                        bool existsInInputs = snap.Inputs.Any(x => string.Equals(x.Name, prop.Name, StringComparison.OrdinalIgnoreCase));
+                        if (existsInInputs) continue;
+
+                        object val = string.Empty;
+                        if (prop.Kind == ViewModelPropertyKind.Text) val = _stateMachineRuntime.ViewModel.GetText(prop.Name);
+                        else if (prop.Kind == ViewModelPropertyKind.Boolean) val = _stateMachineRuntime.ViewModel.GetBool(prop.Name);
+                        else
+                        {
+                            double num;
+                            bool fired;
+                            _stateMachineRuntime.ViewModel.TryGetNumber(prop.Name, out num, out fired);
+                            val = prop.Kind == ViewModelPropertyKind.Trigger ? (object)fired : num;
+                        }
+                        snap.Inputs.Add(new BehaviourInputSnapshot
+                        {
+                            Name = prop.Name,
+                            Kind = prop.Kind.ToString(),
+                            Value = val,
+                            IsViewModel = true
+                        });
+                    }
+                }
+            }
+            else if (_activeClip != null)
+            {
+                snap.StateMachineName = "Clip Playback";
+                snap.ActiveState = _activeClip.Name;
+                snap.IsFinished = _clipCompletedNotified;
+            }
+
+            return snap;
+        }
+
+        private LayerNode FindLayerByIdOrName(string target)
+        {
+            if (_document == null || string.IsNullOrEmpty(target)) return null;
+            var page = _document.GetActivePage();
+            if (page == null) return null;
+            var all = page.GetAllLayersFlat();
+            foreach (var layer in all)
+            {
+                if (layer != null && string.Equals(layer.Id, target, StringComparison.OrdinalIgnoreCase))
+                    return layer;
+            }
+            foreach (var layer in all)
+            {
+                if (layer != null && string.Equals(layer.Name, target, StringComparison.OrdinalIgnoreCase))
+                    return layer;
+            }
+            return null;
+        }
+
+        private void RecordError(string code, string message)
+        {
+            _runtimeErrors.Add(string.Format("[{0}] {1}", code, message));
+            if (RuntimeDiagnostic != null)
+            {
+                RuntimeDiagnostic(this, new StateMachineDiagnosticEventArgs(code, message, null, true));
+            }
+        }
+
+        private void RestoreAllRestPoses()
+        {
+            if (_document == null) return;
+            var page = _document.GetActivePage();
+            if (page == null || page.Layers == null) return;
+            var layers = page.GetAllLayersFlat();
+            ConstraintsEngine.ForgetSolvedTransforms(layers);
+            foreach (var layer in layers)
+            {
+                if (layer == null) continue;
+                if (layer.RenderTransform == null) layer.RenderTransform = new RenderTransform();
+                layer.RenderTransform.Reset();
+
+                LayerRestSnapshot rest;
+                if (!string.IsNullOrEmpty(layer.Id) && _restPoseByLayerId.TryGetValue(layer.Id, out rest) && rest != null)
+                {
+                    layer.Opacity = rest.Opacity;
+                    layer.CornerRadius = rest.CornerRadius;
+                    layer.CornerRadiusTopLeft = rest.CornerRadiusTopLeft;
+                    layer.CornerRadiusTopRight = rest.CornerRadiusTopRight;
+                    layer.CornerRadiusBottomRight = rest.CornerRadiusBottomRight;
+                    layer.CornerRadiusBottomLeft = rest.CornerRadiusBottomLeft;
+                    if (rest.Geometry != null) layer.Geometry = rest.Geometry.Clone();
+                    if (rest.HasStroke && layer.Strokes != null && layer.Strokes.Count > 0 && layer.Strokes[0] != null)
+                    {
+                        var st = layer.Strokes[0];
+                        st.Width = rest.StrokeWidth;
+                        st.TrimStart = rest.StrokeTrimStart;
+                        st.TrimEnd = rest.StrokeTrimEnd;
+                        st.TrimOffset = rest.StrokeTrimOffset;
+                        st.TaperStart = rest.StrokeTaperStart;
+                        st.TaperEnd = rest.StrokeTaperEnd;
+                    }
+                }
+                else if (layer.Type == ElementType.Path)
+                {
+                    VectorGeometry restGeometry;
+                    if (_restGeometryById.TryGetValue(PropertyBinder.GetNumericNodeId(layer.Id), out restGeometry) && restGeometry != null)
+                        layer.Geometry = restGeometry.Clone();
                 }
             }
         }
@@ -151,9 +832,10 @@ namespace Kerf.Runtime
         public void Update(double dt, RenderPose outPose)
         {
             if (double.IsNaN(dt) || double.IsInfinity(dt) || dt < 0.0) dt = 0.0;
-            _currentTime += dt;
+            double effectiveDt = dt * _playbackSpeed;
+            _currentTime += effectiveDt;
 
-            if (outPose == null) return;
+            if (outPose == null) outPose = _scratchPose;
             outPose.Clear();
             outPose.Timestamp = _currentTime;
 
@@ -166,18 +848,24 @@ namespace Kerf.Runtime
                 _stateMachineRuntime.Definition.Layers != null &&
                 _stateMachineRuntime.Definition.Layers.Count > 0)
             {
-                _stateMachineRuntime.Update(dt, poseMap, geometryPose);
+                _stateMachineRuntime.ReducedMotion = _reducedMotion;
+                _stateMachineRuntime.Update(effectiveDt, poseMap, geometryPose);
 
                 // Keep the manifest-selected default clip visible while a state machine is
-                // in an entry/empty state. Some exported packages use pointer listeners as
-                // their only interaction and do not assign a clip to the initial state.
+                // in an entry/empty state.
                 if (poseMap.Count == 0 && geometryPose.Count == 0 && _activeClip != null && _clipInstance != null)
                 {
-                    _clipInstance.Advance(dt, _activeClip.GetNormalizedWorkAreaStart(), _activeClip.GetNormalizedWorkAreaEnd(), _activeClip.LoopMode);
+                    bool completed = _clipInstance.Advance(effectiveDt, _activeClip.GetNormalizedWorkAreaStart(), _activeClip.GetNormalizedWorkAreaEnd(), _activeClip.LoopMode);
                     _activeClip.SampleToPose(_clipInstance.Time, poseMap, geometryPose);
+                    if (completed && _activeClip.LoopMode == LoopMode.OneShot && !_clipCompletedNotified && effectiveDt > 0.0)
+                    {
+                        _clipCompletedNotified = true;
+                        if (AnimationLifecycle != null)
+                            AnimationLifecycle(this, new StateMachineAnimationEventArgs(0, _activeClip.Name, _activeClip.Name, AnimationLifecycleKind.Completed));
+                    }
                 }
 
-                // Check for state changes to fire StateChanged event
+                // Check for state changes to fire StateChanged event (including initial Entry or multi-step transitions)
                 if (_stateMachineRuntime.LayerRuntimes != null && _stateMachineRuntime.LayerRuntimes.Count > 0)
                 {
                     int curState = _stateMachineRuntime.LayerRuntimes[0].CurrentState;
@@ -199,26 +887,28 @@ namespace Kerf.Runtime
             // 2. Otherwise evaluate active Clip if present
             else if (_activeClip != null && _clipInstance != null)
             {
-                _clipInstance.Advance(dt, _activeClip.GetNormalizedWorkAreaStart(), _activeClip.GetNormalizedWorkAreaEnd(), _activeClip.LoopMode);
+                bool completed = _clipInstance.Advance(effectiveDt, _activeClip.GetNormalizedWorkAreaStart(), _activeClip.GetNormalizedWorkAreaEnd(), _activeClip.LoopMode);
                 _activeClip.SampleToPose(_clipInstance.Time, poseMap, geometryPose);
+                if (completed && _activeClip.LoopMode == LoopMode.OneShot && !_clipCompletedNotified && effectiveDt > 0.0)
+                {
+                    _clipCompletedNotified = true;
+                    if (AnimationLifecycle != null)
+                        AnimationLifecycle(this, new StateMachineAnimationEventArgs(0, _activeClip.Name, _activeClip.Name, AnimationLifecycleKind.Completed));
+                }
             }
 
-            // Restore path baselines before applying this frame so switching clips, leaving
-            // a state with no path track, or seeking before its first key cannot retain a
-            // geometry value from the previously evaluated frame.
+            // Restore baselines before applying this frame so switching clips, leaving
+            // a state with no track, or seeking before its first key cannot retain stale values.
             if (_document != null)
             {
                 var page = _document.GetActivePage();
                 if (page != null && page.Layers != null)
                 {
+                    RestoreAllRestPoses();
                     var layers = page.GetAllLayersFlat();
                     foreach (var layer in layers)
                     {
                         if (layer == null || layer.Type != ElementType.Path) continue;
-                        VectorGeometry restGeometry;
-                        if (_restGeometryById.TryGetValue(PropertyBinder.GetNumericNodeId(layer.Id), out restGeometry) && restGeometry != null)
-                            layer.Geometry = restGeometry.Clone();
-
                         VectorGeometry geometry;
                         if (geometryPose.TryGetValue(PropertyBinder.GetNumericNodeId(layer.Id), out geometry) && geometry != null)
                             layer.Geometry = geometry.Clone();
@@ -227,8 +917,7 @@ namespace Kerf.Runtime
                 }
             }
 
-            // Apply pointer-aligned state-machine targets to the same model that the
-            // native renderer consumes, so runtime previews match the Studio playback.
+            // Apply pointer-aligned state-machine targets
             if (_document != null && _stateMachineRuntime != null &&
                 _stateMachineRuntime.PointerAlignmentTargets != null &&
                 _stateMachineRuntime.PointerAlignmentTargets.Count > 0)
@@ -251,6 +940,16 @@ namespace Kerf.Runtime
                         layer.RenderTransform.TranslationX = center.X - layer.X - layer.Width * 0.5;
                         layer.RenderTransform.TranslationY = center.Y - layer.Y - layer.Height * 0.5;
                     }
+                }
+            }
+
+            // Solve procedural rigging constraints if present
+            if (_document != null)
+            {
+                var page = _document.GetActivePage();
+                if (page != null)
+                {
+                    ConstraintsEngine.Solve(page);
                 }
             }
 

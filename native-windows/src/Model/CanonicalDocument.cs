@@ -1623,6 +1623,7 @@ namespace Kerf.Model
         public string ActivePageId { get; set; }
         public Dictionary<string, string> AssetLibrary { get; set; } // id -> data URI or path
         public AnimationProjectData Animation { get; set; }
+        public BehaviourLabData BehaviourLab { get; set; }
 
         public KerfDocument()
         {
@@ -1637,6 +1638,7 @@ namespace Kerf.Model
             ActivePageId = defaultPage.Id;
             AssetLibrary = new Dictionary<string, string>();
             Animation = new AnimationProjectData();
+            BehaviourLab = new BehaviourLabData();
         }
 
         public Page GetActivePage()

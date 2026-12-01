@@ -210,6 +210,10 @@ namespace Kerf.Model
             if (doc.Animation == null) doc.Animation = new AnimationProjectData();
             if (doc.Animation.Clips == null) doc.Animation.Clips = new List<Clip>();
             if (doc.Animation.StateMachine == null) doc.Animation.StateMachine = new StateMachineDefinition();
+            if (doc.BehaviourLab == null) doc.BehaviourLab = new BehaviourLabData();
+            if (doc.BehaviourLab.Scenarios == null) doc.BehaviourLab.Scenarios = new List<BehaviourScenario>();
+            if (doc.BehaviourLab.SharedConfigurations == null) doc.BehaviourLab.SharedConfigurations = new List<TestConfiguration>();
+            if (doc.BehaviourLab.LastRunReports == null) doc.BehaviourLab.LastRunReports = new List<ScenarioRunReport>();
 
             // 1. Clips & Tracks reference resolution
             if (doc.Animation.Clips != null)
@@ -338,8 +342,18 @@ namespace Kerf.Model
         private static KerfDocument MigrateFromDictionary(Dictionary<string, object> dict, JavaScriptSerializer serializer)
         {
             var migrated = new KerfDocument();
-            if (dict.ContainsKey("Name")) migrated.Name = dict["Name"].ToString();
-            else if (dict.ContainsKey("name")) migrated.Name = dict["name"].ToString();
+            if (dict.ContainsKey("Name") && dict["Name"] != null) migrated.Name = dict["Name"].ToString();
+            else if (dict.ContainsKey("name") && dict["name"] != null) migrated.Name = dict["name"].ToString();
+
+            string formatStr = GetString(dict, "Format", "format", null);
+            string versionStr = GetString(dict, "Version", "version", null);
+            string schemaStr = GetString(dict, "SchemaVersion", "schemaVersion", null);
+            bool hasPages = (dict.ContainsKey("Pages") && dict["Pages"] != null) || (dict.ContainsKey("pages") && dict["pages"] != null);
+            bool hasElements = dict.ContainsKey("Elements") || dict.ContainsKey("elements");
+            bool isLegacyV24 = !hasPages && (
+                string.Equals(formatStr, "kerf-vector-design", StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrEmpty(versionStr) && versionStr.StartsWith("2.", StringComparison.Ordinal))
+                || (hasElements && string.IsNullOrEmpty(schemaStr)));
 
             var targetPage = migrated.GetActivePage();
 
@@ -359,11 +373,20 @@ namespace Kerf.Model
                     {
                         var pDict = (Dictionary<string, object>)pageObj;
                         var page = new Page();
-                        if (pDict.ContainsKey("Id")) page.Id = pDict["Id"].ToString();
-                        else if (pDict.ContainsKey("id")) page.Id = pDict["id"].ToString();
+                        if (pDict.ContainsKey("Id") && pDict["Id"] != null) page.Id = pDict["Id"].ToString();
+                        else if (pDict.ContainsKey("id") && pDict["id"] != null) page.Id = pDict["id"].ToString();
 
-                        if (pDict.ContainsKey("Name")) page.Name = pDict["Name"].ToString();
-                        else if (pDict.ContainsKey("name")) page.Name = pDict["name"].ToString();
+                        if (pDict.ContainsKey("Name") && pDict["Name"] != null) page.Name = pDict["Name"].ToString();
+                        else if (pDict.ContainsKey("name") && pDict["name"] != null) page.Name = pDict["name"].ToString();
+
+                        string bgColor = GetString(pDict, "BackgroundColor", "backgroundColor", null);
+                        if (!string.IsNullOrEmpty(bgColor)) page.BackgroundColor = bgColor;
+                        page.ShowGrid = GetBool(pDict, "ShowGrid", "showGrid", page.ShowGrid);
+                        page.ShowGuides = GetBool(pDict, "ShowGuides", "showGuides", page.ShowGuides);
+                        string gridType = GetString(pDict, "GridType", "gridType", null);
+                        if (!string.IsNullOrEmpty(gridType)) page.GridType = gridType;
+                        double gridSize = GetDouble(pDict, "GridSize", "gridSize", page.GridSize);
+                        if (gridSize > 0) page.GridSize = gridSize;
 
                         object layersRaw = null;
                         if (pDict.ContainsKey("Layers")) layersRaw = pDict["Layers"];
@@ -378,9 +401,10 @@ namespace Kerf.Model
                             {
                                 if (elObj is Dictionary<string, object>)
                                 {
-                                    page.Layers.Add(MigrateElementDict((Dictionary<string, object>)elObj));
+                                    page.Layers.Add(MigrateElementDict((Dictionary<string, object>)elObj, serializer, isLegacyV24));
                                 }
                             }
+                            ReparentFlatLayersIfNeeded(page.Layers);
                         }
                         migrated.Pages.Add(page);
                     }
@@ -411,9 +435,10 @@ namespace Kerf.Model
                     {
                         if (elObj is Dictionary<string, object>)
                         {
-                            targetPage.Layers.Add(MigrateElementDict((Dictionary<string, object>)elObj));
+                            targetPage.Layers.Add(MigrateElementDict((Dictionary<string, object>)elObj, serializer, isLegacyV24));
                         }
                     }
+                    ReparentFlatLayersIfNeeded(targetPage.Layers);
                 }
             }
 
@@ -432,27 +457,40 @@ namespace Kerf.Model
                 catch { }
             }
 
+            object labRaw = null;
+            if (dict.ContainsKey("BehaviourLab")) labRaw = dict["BehaviourLab"];
+            else if (dict.ContainsKey("behaviourLab")) labRaw = dict["behaviourLab"];
+            if (labRaw != null)
+            {
+                try
+                {
+                    string labJson = serializer.Serialize(labRaw);
+                    migrated.BehaviourLab = serializer.Deserialize<BehaviourLabData>(labJson);
+                }
+                catch { }
+            }
+
             migrated.SchemaVersion = CurrentSchemaVersion;
             migrated.UpdatedAt = DateTime.UtcNow.Ticks;
             return migrated;
         }
 
-        private static LayerNode MigrateElementDict(Dictionary<string, object> d)
+        private static LayerNode MigrateElementDict(Dictionary<string, object> d, JavaScriptSerializer serializer = null, bool isLegacyV24 = false)
         {
             var node = new LayerNode();
 
             // Identifiers
-            if (d.ContainsKey("Id")) node.Id = d["Id"].ToString();
-            else if (d.ContainsKey("id")) node.Id = d["id"].ToString();
+            if (d.ContainsKey("Id") && d["Id"] != null) node.Id = d["Id"].ToString();
+            else if (d.ContainsKey("id") && d["id"] != null) node.Id = d["id"].ToString();
 
-            if (d.ContainsKey("Name")) node.Name = d["Name"].ToString();
-            else if (d.ContainsKey("name")) node.Name = d["name"].ToString();
+            if (d.ContainsKey("Name") && d["Name"] != null) node.Name = d["Name"].ToString();
+            else if (d.ContainsKey("name") && d["name"] != null) node.Name = d["name"].ToString();
 
             // Type
             string typeStr = "";
-            if (d.ContainsKey("Type")) typeStr = d["Type"].ToString();
-            else if (d.ContainsKey("type")) typeStr = d["type"].ToString();
-            node.Type = ParseElementType(typeStr);
+            if (d.ContainsKey("Type") && d["Type"] != null) typeStr = d["Type"].ToString();
+            else if (d.ContainsKey("type") && d["type"] != null) typeStr = d["type"].ToString();
+            node.Type = ParseElementType(typeStr, isLegacyV24);
 
             // Coordinates & Bounds
             node.X = GetDouble(d, "X", "x", 0.0);
@@ -460,87 +498,199 @@ namespace Kerf.Model
             node.Width = Math.Max(2.0, GetDouble(d, "Width", "width", GetDouble(d, "w", "w", 100.0)));
             node.Height = Math.Max(2.0, GetDouble(d, "Height", "height", GetDouble(d, "h", "h", 80.0)));
             node.Rotation = GetDouble(d, "Rotation", "rotation", 0.0);
+            node.ScaleX = GetDouble(d, "ScaleX", "scaleX", 1.0);
+            node.ScaleY = GetDouble(d, "ScaleY", "scaleY", 1.0);
+            node.FlipH = GetBool(d, "FlipH", "flipH", false);
+            node.FlipV = GetBool(d, "FlipV", "flipV", false);
             node.CornerRadius = GetDouble(d, "CornerRadius", "cornerRadius", GetDouble(d, "radius", "radius", 0.0));
+            node.CornerRadiusTopLeft = GetDouble(d, "CornerRadiusTopLeft", "cornerRadiusTopLeft", 0.0);
+            node.CornerRadiusTopRight = GetDouble(d, "CornerRadiusTopRight", "cornerRadiusTopRight", 0.0);
+            node.CornerRadiusBottomRight = GetDouble(d, "CornerRadiusBottomRight", "cornerRadiusBottomRight", 0.0);
+            node.CornerRadiusBottomLeft = GetDouble(d, "CornerRadiusBottomLeft", "cornerRadiusBottomLeft", 0.0);
+            node.ClipContent = GetBool(d, "ClipContent", "clipContent", false);
             node.Opacity = Math.Max(0.0, Math.Min(1.0, GetDouble(d, "Opacity", "opacity", 1.0)));
 
-            // Fill
-            string fillHex = GetString(d, "Fill", "fill", "#0D99FF");
-            if (!string.IsNullOrEmpty(fillHex))
-            {
-                node.Fills.Clear();
-                node.Fills.Add(Paint.Solid(fillHex, node.Opacity));
-            }
+            // Modern Fills array takes precedence over legacy Fill string so gradients and empty fills are never overwritten with #0D99FF.
+            object fillsRaw = null;
+            bool hasFillsKey = (d.ContainsKey("Fills") && d["Fills"] != null) || (d.ContainsKey("fills") && d["fills"] != null);
+            if (d.ContainsKey("Fills")) fillsRaw = d["Fills"];
+            else if (d.ContainsKey("fills")) fillsRaw = d["fills"];
 
-            // Stroke
-            string strokeHex = GetString(d, "Stroke", "stroke", "#000000");
-            double strokeW = GetDouble(d, "StrokeWidth", "strokeWidth", 0.0);
-            if (strokeW > 0 && !string.IsNullOrEmpty(strokeHex))
+            if (hasFillsKey && fillsRaw is System.Collections.ArrayList && serializer != null)
             {
-                node.Strokes.Clear();
-                var s = new StrokeData
+                try
                 {
-                    Paint = Paint.Solid(strokeHex, 1.0),
-                    Width = strokeW,
-                    Enabled = true
-                };
-                node.Strokes.Add(s);
-            }
-
-            // Typography
-            string text = GetString(d, "Text", "text", null);
-            if (!string.IsNullOrEmpty(text) || node.Type == ElementType.Text)
-            {
-                node.Typography.Text = text ?? "Typography";
-                node.Typography.FontSize = GetDouble(d, "FontSize", "fontSize", 16.0);
-                node.Typography.FontFamily = GetString(d, "FontFamily", "fontFamily", "Inter, Segoe UI, Arial");
-            }
-
-            // Auto Layout
-            bool isAL = GetBool(d, "IsAutoLayout", "isAutoLayout", false);
-            if (isAL)
-            {
-                node.AutoLayout.Mode = AutoLayoutMode.Horizontal;
-                string lm = GetString(d, "LayoutMode", "layoutMode", "");
-                if (lm.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0 || lm.Equals("vertical", StringComparison.OrdinalIgnoreCase))
-                {
-                    node.AutoLayout.Mode = AutoLayoutMode.Vertical;
-                }
-                node.AutoLayout.Gap = GetDouble(d, "ItemSpacing", "itemSpacing", 12.0);
-                double pad = GetDouble(d, "Padding", "padding", 16.0);
-                node.AutoLayout.PaddingTop = GetDouble(d, "PaddingTop", "paddingTop", pad);
-                node.AutoLayout.PaddingRight = GetDouble(d, "PaddingRight", "paddingRight", pad);
-                node.AutoLayout.PaddingBottom = GetDouble(d, "PaddingBottom", "paddingBottom", pad);
-                node.AutoLayout.PaddingLeft = GetDouble(d, "PaddingLeft", "paddingLeft", pad);
-            }
-
-            // Vector Geometry & Points
-            object ptsObj = null;
-            if (d.ContainsKey("Points")) ptsObj = d["Points"];
-            else if (d.ContainsKey("points")) ptsObj = d["points"];
-
-            if (ptsObj is System.Collections.ArrayList)
-            {
-                var ptsList = (System.Collections.ArrayList)ptsObj;
-                node.Geometry.Nodes.Clear();
-
-                foreach (var pObj in ptsList)
-                {
-                    if (pObj is Dictionary<string, object>)
+                    string fillsJson = serializer.Serialize(fillsRaw);
+                    var parsedFills = serializer.Deserialize<List<Paint>>(fillsJson);
+                    if (parsedFills != null)
                     {
-                        var pd = (Dictionary<string, object>)pObj;
-                        double px = GetDouble(pd, "X", "x", 0.0);
-                        double py = GetDouble(pd, "Y", "y", 0.0);
-                        node.Geometry.Nodes.Add(new BezierNode(px, py));
+                        node.Fills = parsedFills;
                     }
                 }
-
-                node.Geometry.IsClosed = GetBool(d, "IsClosed", "isClosed", false);
+                catch
+                {
+                    hasFillsKey = false;
+                }
             }
 
-            string svgPath = GetString(d, "SvgPathData", "pathData", null);
-            if (!string.IsNullOrEmpty(svgPath))
+            if (!hasFillsKey)
             {
-                node.Geometry.SvgPathData = svgPath;
+                string fillHex = GetString(d, "Fill", "fill", null);
+                if (!string.IsNullOrEmpty(fillHex))
+                {
+                    node.Fills.Clear();
+                    node.Fills.Add(Paint.Solid(fillHex, 1.0));
+                }
+                else if (node.Type == ElementType.Frame || node.Type == ElementType.Group)
+                {
+                    node.Fills.Clear();
+                }
+            }
+
+            // Modern Strokes array or legacy Stroke + StrokeWidth
+            object strokesRaw = null;
+            bool hasStrokesKey = (d.ContainsKey("Strokes") && d["Strokes"] != null) || (d.ContainsKey("strokes") && d["strokes"] != null);
+            if (d.ContainsKey("Strokes")) strokesRaw = d["Strokes"];
+            else if (d.ContainsKey("strokes")) strokesRaw = d["strokes"];
+
+            if (hasStrokesKey && strokesRaw is System.Collections.ArrayList && serializer != null)
+            {
+                try
+                {
+                    string strokesJson = serializer.Serialize(strokesRaw);
+                    var parsedStrokes = serializer.Deserialize<List<StrokeData>>(strokesJson);
+                    if (parsedStrokes != null)
+                    {
+                        node.Strokes = parsedStrokes;
+                    }
+                }
+                catch
+                {
+                    hasStrokesKey = false;
+                }
+            }
+
+            if (!hasStrokesKey)
+            {
+                string strokeHex = GetString(d, "Stroke", "stroke", "#000000");
+                double strokeW = GetDouble(d, "StrokeWidth", "strokeWidth", 0.0);
+                if (strokeW > 0 && !string.IsNullOrEmpty(strokeHex))
+                {
+                    node.Strokes.Clear();
+                    var s = new StrokeData
+                    {
+                        Paint = Paint.Solid(strokeHex, 1.0),
+                        Width = strokeW,
+                        Enabled = true
+                    };
+                    node.Strokes.Add(s);
+                }
+            }
+
+            // Typography (modern nested Typography object or legacy flat Text/FontSize)
+            object typoRaw = null;
+            if (d.ContainsKey("Typography")) typoRaw = d["Typography"];
+            else if (d.ContainsKey("typography")) typoRaw = d["typography"];
+            if (typoRaw is Dictionary<string, object> && serializer != null)
+            {
+                try
+                {
+                    string typoJson = serializer.Serialize(typoRaw);
+                    var parsedTypo = serializer.Deserialize<TypographyData>(typoJson);
+                    if (parsedTypo != null) node.Typography = parsedTypo;
+                }
+                catch { }
+            }
+            else
+            {
+                string text = GetString(d, "Text", "text", null);
+                if (!string.IsNullOrEmpty(text) || node.Type == ElementType.Text)
+                {
+                    node.Typography.Text = text ?? "Typography";
+                    node.Typography.FontSize = GetDouble(d, "FontSize", "fontSize", 16.0);
+                    node.Typography.FontFamily = GetString(d, "FontFamily", "fontFamily", "Inter, Segoe UI, Arial");
+                }
+            }
+
+            // Auto Layout (modern nested AutoLayout or legacy flat flags)
+            object autoLayoutRaw = null;
+            if (d.ContainsKey("AutoLayout")) autoLayoutRaw = d["AutoLayout"];
+            else if (d.ContainsKey("autoLayout")) autoLayoutRaw = d["autoLayout"];
+            if (autoLayoutRaw is Dictionary<string, object> && serializer != null)
+            {
+                try
+                {
+                    string alJson = serializer.Serialize(autoLayoutRaw);
+                    var parsedAl = serializer.Deserialize<AutoLayoutData>(alJson);
+                    if (parsedAl != null) node.AutoLayout = parsedAl;
+                }
+                catch { }
+            }
+            else
+            {
+                bool isAL = GetBool(d, "IsAutoLayout", "isAutoLayout", false);
+                if (isAL)
+                {
+                    node.AutoLayout.Mode = AutoLayoutMode.Horizontal;
+                    string lm = GetString(d, "LayoutMode", "layoutMode", "");
+                    if (lm.Equals("1", StringComparison.Ordinal) ||
+                        lm.IndexOf("Vertical", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        node.AutoLayout.Mode = AutoLayoutMode.Vertical;
+                    }
+                    node.AutoLayout.Gap = GetDouble(d, "ItemSpacing", "itemSpacing", 12.0);
+                    double pad = GetDouble(d, "Padding", "padding", 16.0);
+                    node.AutoLayout.PaddingTop = GetDouble(d, "PaddingTop", "paddingTop", pad);
+                    node.AutoLayout.PaddingRight = GetDouble(d, "PaddingRight", "paddingRight", pad);
+                    node.AutoLayout.PaddingBottom = GetDouble(d, "PaddingBottom", "paddingBottom", pad);
+                    node.AutoLayout.PaddingLeft = GetDouble(d, "PaddingLeft", "paddingLeft", pad);
+                }
+            }
+
+            // Vector Geometry & Points (modern nested Geometry or legacy Points/SvgPathData)
+            object geoRaw = null;
+            if (d.ContainsKey("Geometry")) geoRaw = d["Geometry"];
+            else if (d.ContainsKey("geometry")) geoRaw = d["geometry"];
+            if (geoRaw is Dictionary<string, object> && serializer != null)
+            {
+                try
+                {
+                    string geoJson = serializer.Serialize(geoRaw);
+                    var parsedGeo = serializer.Deserialize<VectorGeometry>(geoJson);
+                    if (parsedGeo != null) node.Geometry = parsedGeo;
+                }
+                catch { }
+            }
+            else
+            {
+                object ptsObj = null;
+                if (d.ContainsKey("Points")) ptsObj = d["Points"];
+                else if (d.ContainsKey("points")) ptsObj = d["points"];
+
+                if (ptsObj is System.Collections.ArrayList)
+                {
+                    var ptsList = (System.Collections.ArrayList)ptsObj;
+                    node.Geometry.Nodes.Clear();
+
+                    foreach (var pObj in ptsList)
+                    {
+                        if (pObj is Dictionary<string, object>)
+                        {
+                            var pd = (Dictionary<string, object>)pObj;
+                            double px = GetDouble(pd, "X", "x", 0.0);
+                            double py = GetDouble(pd, "Y", "y", 0.0);
+                            node.Geometry.Nodes.Add(new BezierNode(px, py));
+                        }
+                    }
+
+                    node.Geometry.IsClosed = GetBool(d, "IsClosed", "isClosed", false);
+                }
+
+                string svgPath = GetString(d, "SvgPathData", "pathData", null);
+                if (!string.IsNullOrEmpty(svgPath))
+                {
+                    node.Geometry.SvgPathData = svgPath;
+                }
             }
 
             // Effects
@@ -550,23 +700,42 @@ namespace Kerf.Model
 
             if (fxObj is System.Collections.ArrayList)
             {
-                var fxList = (System.Collections.ArrayList)fxObj;
-                node.Effects.Clear();
-                foreach (var item in fxList)
+                bool deserializedFx = false;
+                if (serializer != null)
                 {
-                    if (item is Dictionary<string, object>)
+                    try
                     {
-                        var fxd = (Dictionary<string, object>)item;
-                        var ef = new EffectData
+                        string fxJson = serializer.Serialize(fxObj);
+                        var parsedFx = serializer.Deserialize<List<EffectData>>(fxJson);
+                        if (parsedFx != null)
                         {
-                            OffsetX = GetDouble(fxd, "OffsetX", "x", 0.0),
-                            OffsetY = GetDouble(fxd, "OffsetY", "y", 4.0),
-                            Blur = GetDouble(fxd, "Blur", "blur", 8.0),
-                            Spread = GetDouble(fxd, "Spread", "spread", 0.0),
-                            ColorHex = GetString(fxd, "ColorHex", "color", "#000000"),
-                            Enabled = GetBool(fxd, "Enabled", "enabled", true)
-                        };
-                        node.Effects.Add(ef);
+                            node.Effects = parsedFx;
+                            deserializedFx = true;
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!deserializedFx)
+                {
+                    var fxList = (System.Collections.ArrayList)fxObj;
+                    node.Effects.Clear();
+                    foreach (var item in fxList)
+                    {
+                        if (item is Dictionary<string, object>)
+                        {
+                            var fxd = (Dictionary<string, object>)item;
+                            var ef = new EffectData
+                            {
+                                OffsetX = GetDouble(fxd, "OffsetX", "x", 0.0),
+                                OffsetY = GetDouble(fxd, "OffsetY", "y", 4.0),
+                                Blur = GetDouble(fxd, "Blur", "blur", 8.0),
+                                Spread = GetDouble(fxd, "Spread", "spread", 0.0),
+                                ColorHex = GetString(fxd, "ColorHex", "color", "#000000"),
+                                Enabled = GetBool(fxd, "Enabled", "enabled", true)
+                            };
+                            node.Effects.Add(ef);
+                        }
                     }
                 }
             }
@@ -575,6 +744,11 @@ namespace Kerf.Model
             string compId = GetString(d, "ComponentId", "componentId", null);
             if (!string.IsNullOrEmpty(compId)) node.ComponentId = compId;
             node.IsMasterComponent = GetBool(d, "IsMasterComponent", "isMasterComponent", false);
+
+            // Flags (before Children so child.ParentId stays anchored to node.Id)
+            node.IsVisible = GetBool(d, "IsVisible", "visible", true);
+            node.IsLocked = GetBool(d, "IsLocked", "locked", false);
+            node.ParentId = GetString(d, "ParentId", "parentId", null);
 
             // Nested Children (Frames, Groups, Components)
             object childrenRaw = null;
@@ -589,31 +763,78 @@ namespace Kerf.Model
                 {
                     if (item is Dictionary<string, object>)
                     {
-                        var childNode = MigrateElementDict((Dictionary<string, object>)item);
+                        var childNode = MigrateElementDict((Dictionary<string, object>)item, serializer, isLegacyV24);
                         childNode.ParentId = node.Id;
                         node.Children.Add(childNode);
                     }
                 }
             }
 
-            // Flags
-            node.IsVisible = GetBool(d, "IsVisible", "visible", true);
-            node.IsLocked = GetBool(d, "IsLocked", "locked", false);
-            node.ParentId = GetString(d, "ParentId", "parentId", null);
-
             return node;
         }
 
-        private static ElementType ParseElementType(string t)
+        private static void ReparentFlatLayersIfNeeded(List<LayerNode> layers)
+        {
+            if (layers == null || layers.Count < 2) return;
+
+            var byId = new Dictionary<string, LayerNode>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < layers.Count; i++)
+            {
+                if (layers[i] != null && !string.IsNullOrEmpty(layers[i].Id) && !byId.ContainsKey(layers[i].Id))
+                {
+                    byId[layers[i].Id] = layers[i];
+                }
+            }
+
+            var toDetach = new HashSet<LayerNode>();
+            for (int i = 0; i < layers.Count; i++)
+            {
+                var child = layers[i];
+                if (child == null || string.IsNullOrEmpty(child.ParentId)) continue;
+                LayerNode parent;
+                if (!byId.TryGetValue(child.ParentId, out parent) || parent == child) continue;
+                if (Page.IsDescendant(child, parent)) continue;
+                if (parent.Children == null) parent.Children = new List<LayerNode>();
+                if (!parent.Children.Contains(child))
+                {
+                    parent.Children.Add(child);
+                }
+                toDetach.Add(child);
+            }
+
+            if (toDetach.Count > 0)
+            {
+                layers.RemoveAll(delegate(LayerNode n) { return toDetach.Contains(n); });
+            }
+        }
+
+        private static ElementType ParseElementType(string t, bool isLegacyV24 = false)
         {
             if (string.IsNullOrEmpty(t)) return ElementType.Rectangle;
             t = t.Trim().ToLowerInvariant();
 
             int numericType;
-            if (int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out numericType) &&
-                Enum.IsDefined(typeof(ElementType), numericType))
+            if (int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out numericType))
             {
-                return (ElementType)numericType;
+                if (isLegacyV24)
+                {
+                    switch (numericType)
+                    {
+                        case 0: return ElementType.Rectangle;
+                        case 1: return ElementType.Ellipse;
+                        case 2: return ElementType.Frame;
+                        case 3: return ElementType.Text;
+                        case 4: return ElementType.Star;
+                        case 5: return ElementType.Polygon;
+                        case 6: return ElementType.Line;
+                        case 7: return ElementType.Arrow;
+                        case 8: return ElementType.Path;
+                    }
+                }
+                if (Enum.IsDefined(typeof(ElementType), numericType))
+                {
+                    return (ElementType)numericType;
+                }
             }
 
             if (t.Contains("componentinstance") || t.Contains("instance")) return ElementType.ComponentInstance;

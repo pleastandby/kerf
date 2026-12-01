@@ -70,6 +70,14 @@ Every design is stored in a clean, versioned JSON container:
 
 ## Building and Testing
 
+### Kerf account, updates, and notifications
+
+The home page and design workspace include an account menu for Kerf website sign-in, release updates, and server notifications. Sign-in opens `https://kerf-70d15.web.app/auth/desktop` in the default browser and listens for the website's `/callback` response on a temporary loopback port. A random state value is checked before accepting the Firebase ID token. The callback session is encrypted for the current Windows user with DPAPI.
+
+`src/Services/KerfAccountClient.cs` uses the Firebase web API key from Kerf's public website configuration for email/password REST sign-in, account lookup, and refresh-token exchange. Interactive sign-in remains on the official website, where users can select Google or email. The desktop client accepts an optional refresh token if the portal sends one; the current website callback sends an ID token and profile fields only, so that session must be renewed through the website after the ID token expires.
+
+The published website source currently has no desktop endpoints for update releases or server notifications. Those menu entries remain visible placeholders until Kerf publishes those contracts. Local editing and project files do not depend on sign-in.
+
 ### Compilation
 From the `native-windows/` directory:
 ```cmd

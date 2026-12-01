@@ -37,6 +37,7 @@ namespace Kerf.Engine.Animation
         public ClipInstance CurTime { get; set; }
         public ActiveTransitionState ActiveTransition { get; set; }
         public bool IsFinished { get; set; }
+        public bool OneShotCompletedNotified { get; set; }
 
         public LayerRuntimeState(int entryState)
         {
@@ -47,6 +48,7 @@ namespace Kerf.Engine.Animation
             CurTime = new ClipInstance(entryState);
             ActiveTransition = null;
             IsFinished = false;
+            OneShotCompletedNotified = false;
         }
     }
 
@@ -72,6 +74,16 @@ namespace Kerf.Engine.Animation
         public Dictionary<uint, Point> PointerAlignmentTargets { get; private set; }
         public uint FocusedNodeId { get; private set; }
         public Dictionary<uint, Dictionary<ushort, double>> RestPose { get; set; }
+        public bool ReducedMotion { get; set; }
+
+        public event EventHandler<StateMachineInputChangedEventArgs> InputChanged;
+        public event EventHandler<string> TriggerFired;
+        public event EventHandler<StateMachineTransitionEventArgs> TransitionStarted;
+        public event EventHandler<StateMachineTransitionEventArgs> TransitionCompleted;
+        public event EventHandler<StateMachineAnimationEventArgs> AnimationLifecycle;
+        public event EventHandler<string> EventReported;
+        public event EventHandler<StateMachineListenerEventArgs> ListenerDispatched;
+        public event EventHandler<StateMachineDiagnosticEventArgs> DiagnosticOccurred;
 
         public bool IsFinished
         {
@@ -239,6 +251,7 @@ namespace Kerf.Engine.Animation
                 LayerRuntimes[i].CurTime = new ClipInstance(entryIdx);
                 LayerRuntimes[i].ActiveTransition = null;
                 LayerRuntimes[i].IsFinished = false;
+                LayerRuntimes[i].OneShotCompletedNotified = false;
                 LayerRuntimes[i].TimeInCurrentState = 0.0;
                 LayerRuntimes[i].InputVersionAtStateEntry = _inputVersion;
             }
@@ -263,11 +276,16 @@ namespace Kerf.Engine.Animation
         {
             if (inputIdx >= 0 && inputIdx < Definition.Inputs.Count && Definition.Inputs[inputIdx] != null && Definition.Inputs[inputIdx].Kind == InputKind.Bool)
             {
+                bool oldVal = Definition.Inputs[inputIdx].Value > 0.5;
                 _inputVersion++;
                 Definition.Inputs[inputIdx].Value = val ? 1.0 : 0.0;
                 if (ViewModel != null && !string.IsNullOrEmpty(Definition.Inputs[inputIdx].Name))
                 {
                     ViewModel.SetBool(Definition.Inputs[inputIdx].Name, val);
+                }
+                if (InputChanged != null && oldVal != val)
+                {
+                    InputChanged(this, new StateMachineInputChangedEventArgs(Definition.Inputs[inputIdx].Name, "Bool", oldVal, val, false));
                 }
             }
         }
@@ -282,11 +300,16 @@ namespace Kerf.Engine.Animation
         {
             if (inputIdx >= 0 && inputIdx < Definition.Inputs.Count && Definition.Inputs[inputIdx] != null && Definition.Inputs[inputIdx].Kind == InputKind.Number && !double.IsNaN(val) && !double.IsInfinity(val))
             {
+                double oldVal = Definition.Inputs[inputIdx].Value;
                 _inputVersion++;
                 Definition.Inputs[inputIdx].Value = val;
                 if (ViewModel != null && !string.IsNullOrEmpty(Definition.Inputs[inputIdx].Name))
                 {
                     ViewModel.SetNumber(Definition.Inputs[inputIdx].Name, val);
+                }
+                if (InputChanged != null && Math.Abs(oldVal - val) > 1e-9)
+                {
+                    InputChanged(this, new StateMachineInputChangedEventArgs(Definition.Inputs[inputIdx].Name, "Number", oldVal, val, false));
                 }
             }
         }
@@ -306,6 +329,10 @@ namespace Kerf.Engine.Animation
                 if (ViewModel != null && !string.IsNullOrEmpty(Definition.Inputs[inputIdx].Name))
                 {
                     ViewModel.FireTrigger(Definition.Inputs[inputIdx].Name);
+                }
+                if (TriggerFired != null)
+                {
+                    TriggerFired(this, Definition.Inputs[inputIdx].Name);
                 }
             }
         }
@@ -334,25 +361,239 @@ namespace Kerf.Engine.Animation
         public bool SetViewModelBool(string name, bool value)
         {
             _inputVersion++;
-            return ViewModel != null && ViewModel.SetBool(name, value);
+            bool oldVal = ViewModel != null && ViewModel.GetBool(name);
+            bool ok = ViewModel != null && ViewModel.SetBool(name, value);
+            if (ok && InputChanged != null && oldVal != value)
+            {
+                InputChanged(this, new StateMachineInputChangedEventArgs(name, "Bool", oldVal, value, true));
+            }
+            return ok;
         }
 
         public bool SetViewModelNumber(string name, double value)
         {
             _inputVersion++;
-            return ViewModel != null && ViewModel.SetNumber(name, value);
+            double oldVal = GetViewModelNumber(name);
+            bool ok = ViewModel != null && ViewModel.SetNumber(name, value);
+            if (ok && InputChanged != null && Math.Abs(oldVal - value) > 1e-9)
+            {
+                InputChanged(this, new StateMachineInputChangedEventArgs(name, "Number", oldVal, value, true));
+            }
+            return ok;
         }
 
         public bool SetViewModelText(string name, string value)
         {
             _inputVersion++;
-            return ViewModel != null && ViewModel.SetText(name, value);
+            string oldVal = ViewModel != null ? ViewModel.GetText(name) : string.Empty;
+            bool ok = ViewModel != null && ViewModel.SetText(name, value);
+            if (ok && InputChanged != null && !string.Equals(oldVal, value ?? string.Empty, StringComparison.Ordinal))
+            {
+                InputChanged(this, new StateMachineInputChangedEventArgs(name, "Text", oldVal, value ?? string.Empty, true));
+            }
+            return ok;
         }
 
         public bool FireViewModelTrigger(string name)
         {
             _inputVersion++;
-            return ViewModel != null && ViewModel.FireTrigger(name);
+            bool ok = ViewModel != null && ViewModel.FireTrigger(name);
+            if (ok && TriggerFired != null)
+            {
+                TriggerFired(this, name);
+            }
+            return ok;
+        }
+
+        public void RaiseDiagnostic(string code, string message, string context = null, bool isError = true)
+        {
+            if (DiagnosticOccurred != null)
+            {
+                DiagnosticOccurred(this, new StateMachineDiagnosticEventArgs(code, message, context, isError));
+            }
+        }
+
+        public bool TrySetInputValue(string name, object value, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(name))
+            {
+                error = "Input name cannot be empty.";
+                RaiseDiagnostic("UNKNOWN_INPUT", error, name, true);
+                return false;
+            }
+
+            if (Definition != null)
+            {
+                int idx = Definition.GetInputIndex(name);
+                if (idx >= 0 && idx < Definition.Inputs.Count && Definition.Inputs[idx] != null)
+                {
+                    MachineInput inp = Definition.Inputs[idx];
+                    if (inp.Kind == InputKind.Bool)
+                    {
+                        bool bVal;
+                        if (TryConvertBool(value, out bVal))
+                        {
+                            SetBool(idx, bVal);
+                            return true;
+                        }
+                        error = string.Format("Invalid value '{0}' for Bool input '{1}'.", value, inp.Name);
+                        RaiseDiagnostic("INVALID_INPUT_TYPE", error, inp.Name, true);
+                        return false;
+                    }
+                    if (inp.Kind == InputKind.Number)
+                    {
+                        double dVal;
+                        if (TryConvertDouble(value, out dVal))
+                        {
+                            SetNumber(idx, dVal);
+                            return true;
+                        }
+                        error = string.Format("Invalid value '{0}' for Number input '{1}'.", value, inp.Name);
+                        RaiseDiagnostic("INVALID_INPUT_TYPE", error, inp.Name, true);
+                        return false;
+                    }
+                    if (inp.Kind == InputKind.Trigger)
+                    {
+                        bool fireIt = true;
+                        if (value != null)
+                        {
+                            bool parsed;
+                            if (TryConvertBool(value, out parsed)) fireIt = parsed;
+                        }
+                        if (fireIt) FireTrigger(idx);
+                        return true;
+                    }
+                }
+            }
+
+            if (ViewModel != null)
+            {
+                if (ViewModel.IsText(name))
+                {
+                    SetViewModelText(name, value != null ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) : string.Empty);
+                    return true;
+                }
+                if (ViewModel.IsTrigger(name))
+                {
+                    FireViewModelTrigger(name);
+                    return true;
+                }
+                double vmNum;
+                bool vmFired;
+                if (ViewModel.TryGetNumber(name, out vmNum, out vmFired))
+                {
+                    bool bVal;
+                    if (SetViewModelBool(name, TryConvertBool(value, out bVal) && bVal)) return true;
+                    double dVal;
+                    if (TryConvertDouble(value, out dVal) && SetViewModelNumber(name, dVal)) return true;
+                    error = string.Format("Invalid value '{0}' for ViewModel property '{1}'.", value, name);
+                    RaiseDiagnostic("INVALID_INPUT_TYPE", error, name, true);
+                    return false;
+                }
+            }
+
+            error = string.Format("Unknown input '{0}'.", name);
+            RaiseDiagnostic("UNKNOWN_INPUT", error, name, true);
+            return false;
+        }
+
+        public bool TryFireTrigger(string name, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(name))
+            {
+                error = "Trigger name cannot be empty.";
+                RaiseDiagnostic("MISSING_EVENT_HANDLER", error, name, true);
+                return false;
+            }
+            if (Definition != null)
+            {
+                int idx = Definition.GetInputIndex(name);
+                if (idx >= 0 && idx < Definition.Inputs.Count && Definition.Inputs[idx] != null)
+                {
+                    if (Definition.Inputs[idx].Kind != InputKind.Trigger)
+                    {
+                        error = string.Format("Input '{0}' is of kind {1}, not Trigger.", Definition.Inputs[idx].Name, Definition.Inputs[idx].Kind);
+                        RaiseDiagnostic("INVALID_INPUT_TYPE", error, name, true);
+                        return false;
+                    }
+                    FireTrigger(idx);
+                    return true;
+                }
+            }
+            if (ViewModel != null && ViewModel.IsTrigger(name))
+            {
+                FireViewModelTrigger(name);
+                return true;
+            }
+            error = string.Format("Unknown trigger/event '{0}'.", name);
+            RaiseDiagnostic("UNKNOWN_INPUT", error, name, true);
+            return false;
+        }
+
+        public bool TrySetCurrentStateByName(string stateName, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(stateName) || Definition == null || Definition.Layers == null || Definition.Layers.Count == 0 || LayerRuntimes.Count == 0)
+            {
+                error = "Cannot set starting state: no state machine layers available.";
+                return false;
+            }
+            for (int l = 0; l < Definition.Layers.Count && l < LayerRuntimes.Count; l++)
+            {
+                MachineLayer layer = Definition.Layers[l];
+                if (layer == null || layer.States == null) continue;
+                for (int s = 0; s < layer.States.Count; s++)
+                {
+                    MachineState st = layer.States[s];
+                    if (st != null && string.Equals(st.Name, stateName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        LayerRuntimes[l].PreviousState = LayerRuntimes[l].CurrentState;
+                        LayerRuntimes[l].CurrentState = s;
+                        LayerRuntimes[l].CurTime = CreateClipInstanceForState(layer, s);
+                        LayerRuntimes[l].ActiveTransition = null;
+                        LayerRuntimes[l].TimeInCurrentState = 0.0;
+                        LayerRuntimes[l].InputVersionAtStateEntry = _inputVersion;
+                        LayerRuntimes[l].IsFinished = (st.Kind == StateKind.Exit);
+                        return true;
+                    }
+                }
+            }
+            error = string.Format("Starting state '{0}' was not found in state machine '{1}'.", stateName, Definition.Name);
+            RaiseDiagnostic("UNKNOWN_STATE", error, stateName, true);
+            return false;
+        }
+
+        private static bool TryConvertBool(object value, out bool result)
+        {
+            result = false;
+            if (value == null) return false;
+            if (value is bool) { result = (bool)value; return true; }
+            if (value is int || value is long || value is float || value is double || value is decimal)
+            {
+                result = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture) > 0.5;
+                return true;
+            }
+            string s = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+            if (bool.TryParse(s, out result)) return true;
+            double num;
+            if (double.TryParse(s, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out num))
+            {
+                result = num > 0.5;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryConvertDouble(object value, out double result)
+        {
+            result = 0.0;
+            if (value == null) return false;
+            if (value is bool) { result = ((bool)value) ? 1.0 : 0.0; return true; }
+            string s = Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture);
+            return double.TryParse(s, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out result) &&
+                   !double.IsNaN(result) && !double.IsInfinity(result);
         }
 
         public double GetViewModelNumber(string name)
@@ -617,11 +858,21 @@ namespace Kerf.Engine.Animation
                         {
                             ReportedEvents.Add(action.TextValue);
                             if (ReportedEvents.Count > 512) ReportedEvents.RemoveAt(0);
+                            if (EventReported != null) EventReported(this, action.TextValue);
                         }
                         break;
                     case ActionKind.Blank:
                         // An explicitly blank listener action is a valid no-op.
                         break;
+                }
+
+                if (ListenerDispatched != null && invocation.Listener != null)
+                {
+                    ListenerDispatched(this, new StateMachineListenerEventArgs(
+                        invocation.Listener.TargetNodeId,
+                        kind,
+                        invocation.Listener.Name,
+                        keyOrText));
                 }
             }
         }
@@ -852,6 +1103,21 @@ namespace Kerf.Engine.Animation
                         currentStateCrossedPlaybackBoundary = loopMode == LoopMode.Loop
                             ? crossedBoundary
                             : (loopMode == LoopMode.PingPong && rawMotionDirection > 0 && rawNextTime >= workEnd);
+                        if (loopMode == LoopMode.OneShot)
+                        {
+                            if ((crossedBoundary || layerRt.CurTime.Time >= workEnd - 1e-6) && !layerRt.OneShotCompletedNotified && dt > 0.0)
+                            {
+                                layerRt.OneShotCompletedNotified = true;
+                                if (AnimationLifecycle != null)
+                                {
+                                    AnimationLifecycle(this, new StateMachineAnimationEventArgs(i, curState.Name, clip.Name, AnimationLifecycleKind.Completed));
+                                }
+                            }
+                        }
+                        else if (crossedBoundary && dt > 0.0 && AnimationLifecycle != null)
+                        {
+                            AnimationLifecycle(this, new StateMachineAnimationEventArgs(i, curState.Name, clip.Name, AnimationLifecycleKind.Looped));
+                        }
                         needsRedraw = true;
                     }
                 }
@@ -933,8 +1199,13 @@ namespace Kerf.Engine.Animation
                             GeometryAnimation.BlendPoses(fromGeometryPose, toGeometryPose, mix, geometrySnapshot);
                         }
 
+                        int fromStateIdx = layerRt.CurrentState;
+                        string fromStateName = (fromStateIdx >= 0 && fromStateIdx < layerDef.States.Count && layerDef.States[fromStateIdx] != null)
+                            ? layerDef.States[fromStateIdx].Name : string.Empty;
                         int toState = nextTrans.ToState;
-                        double duration = nextTrans.Duration;
+                        string toStateName = (toState >= 0 && toState < layerDef.States.Count && layerDef.States[toState] != null)
+                            ? layerDef.States[toState].Name : string.Empty;
+                        double duration = ReducedMotion ? 0.0 : nextTrans.Duration;
                         layerRt.ActiveTransition = new ActiveTransitionState(nextTrans, toState, duration);
                         if (toState >= 0 && toState < layerDef.States.Count)
                         {
@@ -946,6 +1217,13 @@ namespace Kerf.Engine.Animation
                         layerRt.ActiveTransition.SnapshotGeometryPose = geometrySnapshot;
                         needsRedraw = true;
 
+                        if (TransitionStarted != null)
+                        {
+                            TransitionStarted(this, new StateMachineTransitionEventArgs(
+                                i, layerDef.Name, fromStateIdx, fromStateName, toState, toStateName,
+                                nextTrans.TransitionId, duration, false));
+                        }
+
                         if (duration <= 0.0)
                         {
                             // Instant zero-duration transition: complete immediately and allow chain resolution
@@ -954,14 +1232,34 @@ namespace Kerf.Engine.Animation
                             layerRt.CurTime = CreateClipInstanceForState(layerDef, toState);
                             layerRt.ActiveTransition = null;
                             layerRt.TimeInCurrentState = 0.0;
+                            layerRt.OneShotCompletedNotified = false;
                             layerRt.InputVersionAtStateEntry = _inputVersion;
                             currentStateCrossedPlaybackBoundary = false;
 
+                            if (TransitionCompleted != null)
+                            {
+                                TransitionCompleted(this, new StateMachineTransitionEventArgs(
+                                    i, layerDef.Name, fromStateIdx, fromStateName, toState, toStateName,
+                                    nextTrans.TransitionId, 0.0, true));
+                            }
+
                             if (layerRt.CurrentState >= 0 && layerRt.CurrentState < layerDef.States.Count)
                             {
-                                if (layerDef.States[layerRt.CurrentState].Kind == StateKind.Exit)
+                                MachineState enteredState = layerDef.States[layerRt.CurrentState];
+                                if (enteredState != null && enteredState.Kind == StateKind.Animation &&
+                                    enteredState.ClipIndex >= 0 && enteredState.ClipIndex < Clips.Count && AnimationLifecycle != null)
+                                {
+                                    AnimationLifecycle(this, new StateMachineAnimationEventArgs(
+                                        i, enteredState.Name, Clips[enteredState.ClipIndex].Name, AnimationLifecycleKind.Started));
+                                }
+                                if (enteredState != null && enteredState.Kind == StateKind.Exit)
                                 {
                                     layerRt.IsFinished = true;
+                                    if (AnimationLifecycle != null)
+                                    {
+                                        AnimationLifecycle(this, new StateMachineAnimationEventArgs(
+                                            i, enteredState.Name, string.Empty, AnimationLifecycleKind.Completed));
+                                    }
                                     break;
                                 }
                             }
@@ -1010,20 +1308,47 @@ namespace Kerf.Engine.Animation
                     // Commit to target state when transition duration has completed
                     if (layerRt.ActiveTransition.Elapsed >= layerRt.ActiveTransition.Duration)
                     {
+                        int fromStateIdx = layerRt.CurrentState;
+                        string fromStateName = (fromStateIdx >= 0 && fromStateIdx < layerDef.States.Count && layerDef.States[fromStateIdx] != null)
+                            ? layerDef.States[fromStateIdx].Name : string.Empty;
                         int toState = layerRt.ActiveTransition.ToState;
+                        string toStateName = (toState >= 0 && toState < layerDef.States.Count && layerDef.States[toState] != null)
+                            ? layerDef.States[toState].Name : string.Empty;
+                        string transId = layerRt.ActiveTransition.Definition != null ? layerRt.ActiveTransition.Definition.TransitionId : string.Empty;
+                        double transDur = layerRt.ActiveTransition.Duration;
                         ClipInstance toTime = layerRt.ActiveTransition.ToTime;
                         layerRt.PreviousState = layerRt.CurrentState;
                         layerRt.CurrentState = toState;
                         layerRt.CurTime = toTime;
                         layerRt.ActiveTransition = null;
                         layerRt.TimeInCurrentState = 0.0;
+                        layerRt.OneShotCompletedNotified = false;
                         layerRt.InputVersionAtStateEntry = _inputVersion;
+
+                        if (TransitionCompleted != null)
+                        {
+                            TransitionCompleted(this, new StateMachineTransitionEventArgs(
+                                i, layerDef.Name, fromStateIdx, fromStateName, toState, toStateName,
+                                transId, transDur, true));
+                        }
 
                         if (layerRt.CurrentState >= 0 && layerRt.CurrentState < layerDef.States.Count)
                         {
-                            if (layerDef.States[layerRt.CurrentState].Kind == StateKind.Exit)
+                            MachineState enteredState = layerDef.States[layerRt.CurrentState];
+                            if (enteredState != null && enteredState.Kind == StateKind.Animation &&
+                                enteredState.ClipIndex >= 0 && enteredState.ClipIndex < Clips.Count && AnimationLifecycle != null)
+                            {
+                                AnimationLifecycle(this, new StateMachineAnimationEventArgs(
+                                    i, enteredState.Name, Clips[enteredState.ClipIndex].Name, AnimationLifecycleKind.Started));
+                            }
+                            if (enteredState != null && enteredState.Kind == StateKind.Exit)
                             {
                                 layerRt.IsFinished = true;
+                                if (AnimationLifecycle != null)
+                                {
+                                    AnimationLifecycle(this, new StateMachineAnimationEventArgs(
+                                        i, enteredState.Name, string.Empty, AnimationLifecycleKind.Completed));
+                                }
                             }
                         }
                     }

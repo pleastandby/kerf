@@ -24,6 +24,8 @@ namespace Kerf.UI
     /// </summary>
     public class HomePageView : UserControl
     {
+        private const string ProjectSearchPlaceholder = "Search projects";
+
         public event Action<KerfDocument, string> DocumentOpened;
         public event Action NewDocumentRequested;
 
@@ -35,6 +37,10 @@ namespace Kerf.UI
         public HomePageView()
         {
             _allProjects = new List<ProjectMetadata>();
+            FontFamily = KerfBrand.UiFontFamily;
+            FontSize = 13;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
             Resources[typeof(TextBox)] = KerfBrand.CreateDarkTextBoxStyle(6);
             Resources[typeof(ComboBox)] = KerfBrand.CreateDarkComboBoxStyle(6);
             InitializeUI();
@@ -43,10 +49,10 @@ namespace Kerf.UI
 
         private void InitializeUI()
         {
-            Background = KerfBrand.ObsidianBrush; // #1E082E
+            Background = KerfBrand.AppBackgroundBrush;
 
             var mainGrid = new Grid();
-            mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(64) }); // Header
+            mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(60) }); // Header
             mainGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Content
 
             // 1. Top Header
@@ -59,7 +65,7 @@ namespace Kerf.UI
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Padding = new Thickness(30)
+                Padding = new Thickness(28, 24, 28, 28)
             };
 
             var bodyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -75,7 +81,8 @@ namespace Kerf.UI
                 welcomeBanner = CreateHeroBanner();
             }
             welcomeBanner.HorizontalAlignment = HorizontalAlignment.Stretch;
-            welcomeBanner.Margin = new Thickness(0, 0, 0, 24);
+            welcomeBanner.Height = 224;
+            welcomeBanner.Margin = new Thickness(0, 0, 0, 18);
             bodyStack.Children.Add(welcomeBanner);
 
             // Recent Projects Section
@@ -103,8 +110,8 @@ namespace Kerf.UI
         {
             var border = new Border
             {
-                Background = KerfBrand.DarkSlateBrush, // #0C4247
-                BorderBrush = KerfBrand.TealBrush,     // #0A717B
+                Background = KerfBrand.PanelSurfaceBrush,
+                BorderBrush = KerfBrand.BorderSubtleBrush,
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(24, 0, 24, 0)
             };
@@ -145,29 +152,8 @@ namespace Kerf.UI
             DockPanel.SetDock(logoStack, Dock.Left);
             dock.Children.Add(logoStack);
 
-            // Right: GPU Status badge & Actions
+            // Keep the primary project actions together; rendering diagnostics belong in the editor.
             var rightStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-            int tier = RenderCapability.Tier >> 16;
-            bool isHw = tier >= 2;
-            var gpuBadge = new Border
-            {
-                Background = isHw ? KerfBrand.DarkSlateBrush : KerfBrand.DarkSlateBrush,
-                BorderBrush = isHw ? KerfBrand.MintBrush : KerfBrand.AmberBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(9, 3, 9, 3),
-                Margin = new Thickness(0, 0, 10, 0),
-                ToolTip = isHw ? "Direct3D 11 hardware acceleration is active" : "Software rendering is active (tier " + tier + ")"
-            };
-            gpuBadge.Child = new TextBlock
-            {
-                Text = isHw ? "GPU ready" : "Software mode",
-                FontSize = 10,
-                Foreground = isHw ? KerfBrand.MintBrush : KerfBrand.AmberBrush,
-                FontWeight = FontWeights.Medium
-            };
-            rightStack.Children.Add(gpuBadge);
 
             // Open File button (Secondary Button: #0C4247 background, 1px #46EFB1 border, white text)
             var openBtn = KerfBrand.CreateSecondaryButton("Open File...", () => OpenFileDialogPrompt(), 8);
@@ -181,7 +167,7 @@ namespace Kerf.UI
             }, 8);
             rightStack.Children.Add(newBtn);
 
-            // Help / Runtime Documentation button (rounded ? button)
+            // Help / Runtime Documentation button.
             var helpBtn = new Button
             {
                 Content = "?",
@@ -189,9 +175,9 @@ namespace Kerf.UI
                 Height = 32,
                 FontSize = 15,
                 FontWeight = FontWeights.Bold,
-                Foreground = KerfBrand.MintBrush,
-                Background = KerfBrand.DarkSlateBrush,
-                BorderBrush = KerfBrand.TealBrush,
+                Foreground = KerfBrand.TextMutedBrush,
+                Background = KerfBrand.PanelSurfaceBrush,
+                BorderBrush = KerfBrand.BorderSubtleBrush,
                 BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
                 ToolTip = "Runtime Integration Guide (React, Next.js, Web, Native)",
@@ -200,16 +186,20 @@ namespace Kerf.UI
             };
             helpBtn.MouseEnter += (s, e) =>
             {
-                helpBtn.BorderBrush = KerfBrand.MintBrush;
-                helpBtn.Background = new SolidColorBrush(Color.FromRgb(36, 42, 58));
+                helpBtn.BorderBrush = KerfBrand.BorderHoverBrush;
+                helpBtn.Background = KerfBrand.CardSurfaceBrush;
             };
             helpBtn.MouseLeave += (s, e) =>
             {
-                helpBtn.BorderBrush = KerfBrand.TealBrush;
-                helpBtn.Background = KerfBrand.DarkSlateBrush;
+                helpBtn.BorderBrush = KerfBrand.BorderSubtleBrush;
+                helpBtn.Background = KerfBrand.PanelSurfaceBrush;
             };
             helpBtn.Click += (s, e) => ShowRuntimeGuideDialog();
             rightStack.Children.Add(helpBtn);
+
+            var accountButton = KerfAccountMenu.CreateButton();
+            accountButton.Margin = new Thickness(10, 0, 0, 0);
+            rightStack.Children.Add(accountButton);
 
             DockPanel.SetDock(rightStack, Dock.Right);
             dock.Children.Add(rightStack);
@@ -222,12 +212,11 @@ namespace Kerf.UI
         {
             var banner = new Border
             {
-                Margin = new Thickness(0, 12, 0, 32),
-                Padding = new Thickness(36, 32, 36, 32),
-                CornerRadius = new CornerRadius(16),
-                Background = new LinearGradientBrush(KerfBrand.DarkSlate, KerfBrand.Obsidian, 90),
-                BorderBrush = KerfBrand.TealBrush,
-                BorderThickness = new Thickness(1.2)
+                Padding = new Thickness(28, 24, 28, 24),
+                CornerRadius = new CornerRadius(12),
+                Background = KerfBrand.PanelSurfaceBrush,
+                BorderBrush = KerfBrand.BorderSubtleBrush,
+                BorderThickness = new Thickness(1)
             };
 
             var stack = new StackPanel();
@@ -235,15 +224,17 @@ namespace Kerf.UI
             var h1 = new TextBlock
             {
                 Text = "Design, Prototype & Compose at Native Speed",
-                FontSize = 26,
-                FontWeight = FontWeights.Bold,
+                FontFamily = KerfBrand.UiFontFamily,
+                FontSize = 23,
+                FontWeight = FontWeights.SemiBold,
                 Foreground = KerfBrand.TextWhiteBrush,
                 Margin = new Thickness(0, 0, 0, 8)
             };
             var sub = new TextBlock
             {
                 Text = "High-performance vector design environment inspired by modern workflows. Features retained Direct3D scene graph, real-time vector animation engine, separable Gaussian blurs, and crash-safe storage.",
-                FontSize = 14,
+                FontFamily = KerfBrand.UiFontFamily,
+                FontSize = 13,
                 Foreground = KerfBrand.TextMutedBrush,
                 TextWrapping = TextWrapping.Wrap,
                 LineHeight = 22,
@@ -534,12 +525,13 @@ namespace Kerf.UI
 
         private FrameworkElement CreateRecentProjectsHeader()
         {
-            var dock = new DockPanel { Margin = new Thickness(0, 24, 0, 0), LastChildFill = false };
+            var dock = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = false };
 
             var title = new TextBlock
             {
                 Text = "Recent Projects",
-                FontSize = 18,
+                FontFamily = KerfBrand.UiFontFamily,
+                FontSize = 20,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = KerfBrand.TextWhiteBrush,
                 VerticalAlignment = VerticalAlignment.Center
@@ -550,11 +542,31 @@ namespace Kerf.UI
             // Search box
             _searchBox = new TextBox
             {
-                Width = 240,
-                Height = 32,
+                Width = 280,
+                Height = 36,
+                Text = ProjectSearchPlaceholder,
+                Foreground = KerfBrand.TextMutedBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            _searchBox.ToolTip = "Search by project name or file path";
             KerfBrand.ApplyDarkRoundedTextBoxStyle(_searchBox, 8, 13);
+            _searchBox.Foreground = KerfBrand.TextMutedBrush;
+            _searchBox.GotKeyboardFocus += (s, e) =>
+            {
+                if (string.Equals(_searchBox.Text, ProjectSearchPlaceholder, StringComparison.Ordinal))
+                {
+                    _searchBox.Text = string.Empty;
+                    _searchBox.Foreground = KerfBrand.TextWhiteBrush;
+                }
+            };
+            _searchBox.LostKeyboardFocus += (s, e) =>
+            {
+                if (string.IsNullOrWhiteSpace(_searchBox.Text))
+                {
+                    _searchBox.Text = ProjectSearchPlaceholder;
+                    _searchBox.Foreground = KerfBrand.TextMutedBrush;
+                }
+            };
             _searchBox.TextChanged += (s, e) => FilterProjects();
             DockPanel.SetDock(_searchBox, Dock.Right);
             dock.Children.Add(_searchBox);
@@ -570,7 +582,10 @@ namespace Kerf.UI
 
         private void FilterProjects()
         {
-            string q = (_searchBox != null && !string.IsNullOrEmpty(_searchBox.Text)) ? _searchBox.Text.Trim().ToLowerInvariant() : "";
+            string q = (_searchBox != null && !string.IsNullOrEmpty(_searchBox.Text) &&
+                !string.Equals(_searchBox.Text, ProjectSearchPlaceholder, StringComparison.Ordinal))
+                ? _searchBox.Text.Trim().ToLowerInvariant()
+                : "";
             var filtered = string.IsNullOrEmpty(q)
                 ? _allProjects
                 : _allProjects.Where(p => p.Name.ToLowerInvariant().Contains(q) || p.FilePath.ToLowerInvariant().Contains(q)).ToList();
@@ -596,14 +611,14 @@ namespace Kerf.UI
             var card = new Border
             {
                 Width = 280,
-                Height = 140,
-                CornerRadius = new CornerRadius(12),
-                Background = KerfBrand.DarkSlateBrush,
-                BorderBrush = KerfBrand.TealBrush,
+                Height = 136,
+                CornerRadius = new CornerRadius(9),
+                Background = KerfBrand.CardSurfaceBrush,
+                BorderBrush = KerfBrand.BorderSubtleBrush,
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(0, 0, 20, 20),
+                Margin = new Thickness(0, 0, 14, 14),
                 Cursor = Cursors.Hand,
-                Padding = new Thickness(18, 16, 18, 16)
+                Padding = new Thickness(16, 14, 16, 14)
             };
 
             var stack = new StackPanel();
@@ -675,13 +690,13 @@ namespace Kerf.UI
 
             card.MouseEnter += (s, e) =>
             {
-                card.Background = KerfBrand.FigmaBorderBrush;
-                card.BorderBrush = KerfBrand.MintBrush;
+                card.Background = KerfBrand.PanelSurfaceBrush;
+                card.BorderBrush = KerfBrand.BorderHoverBrush;
             };
             card.MouseLeave += (s, e) =>
             {
-                card.Background = KerfBrand.FigmaPanelBrush;
-                card.BorderBrush = KerfBrand.FigmaBorderBrush;
+                card.Background = KerfBrand.CardSurfaceBrush;
+                card.BorderBrush = KerfBrand.BorderSubtleBrush;
             };
             card.MouseLeftButtonUp += (s, e) => OpenProjectFile(meta.FilePath);
 

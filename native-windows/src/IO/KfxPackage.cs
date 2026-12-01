@@ -174,6 +174,11 @@ namespace Kerf.IO
                             Pages = doc.Pages != null ? doc.Pages : new List<Page>()
                         };
                         WriteZipEntry(archive, "metadata.json", serializer.Serialize(metadata));
+
+                        if (doc.BehaviourLab != null && doc.BehaviourLab.Scenarios != null && doc.BehaviourLab.Scenarios.Count > 0)
+                        {
+                            WriteZipEntry(archive, "behaviour-lab.json", serializer.Serialize(doc.BehaviourLab));
+                        }
                     }
                 }
 
@@ -230,6 +235,7 @@ namespace Kerf.IO
                 string animationsJson = ReadZipEntryText(archive, "animations.json");
                 string stateMachinesJson = ReadZipEntryText(archive, "state-machines.json");
                 string metadataJson = ReadZipEntryText(archive, "metadata.json");
+                string behaviourLabJson = ReadZipEntryText(archive, "behaviour-lab.json");
 
                 var manifest = !string.IsNullOrEmpty(manifestJson)
                     ? DeserializePackageEntry<KfxManifestPayload>(serializer, manifestJson)
@@ -298,6 +304,16 @@ namespace Kerf.IO
                 }
                 doc.Animation.Clips = clips != null ? clips : new List<Clip>();
                 doc.Animation.StateMachine = stateMachine != null ? stateMachine : new StateMachineDefinition();
+
+                if (!string.IsNullOrEmpty(behaviourLabJson))
+                {
+                    try
+                    {
+                        var lab = DeserializePackageEntry<BehaviourLabData>(serializer, behaviourLabJson);
+                        if (lab != null) doc.BehaviourLab = lab;
+                    }
+                    catch { }
+                }
 
                 if (manifest != null && manifest.EntryPoints != null && manifest.EntryPoints.ContainsKey("defaultClipId"))
                 {

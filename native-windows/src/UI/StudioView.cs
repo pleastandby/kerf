@@ -20,6 +20,7 @@ using AnimTrack = Kerf.Engine.Animation.Track;
 using Kerf.IO;
 using Kerf.Model;
 using Kerf.Tools;
+using Kerf.UI.BehaviourLab;
 using Microsoft.Win32;
 using IOPath = System.IO.Path;
 using Layer = Kerf.Model.LayerNode;
@@ -43,11 +44,14 @@ namespace Kerf.UI
     {
         public event Action RequestHomeNavigation;
         public event Action<string> DocumentSaved;
-        // Studio Mode (Design vs Animate)
-        public enum StudioMode { Design, Animate }
+        // Studio Mode (Design vs Animate vs Behaviour Lab)
+        public enum StudioMode { Design, Animate, BehaviourLab }
         private StudioMode _currentStudioMode = StudioMode.Design;
         private Border _designTabButton;
         private Border _animateTabButton;
+        private Border _behaviourLabTabButton;
+        private Grid _workspaceGrid;
+        private BehaviourLabView _behaviourLabView;
         private FrameworkElement _timelinePanel;
         private FrameworkElement _timelineWorkAreaBar;
         private RowDefinition _timelineTransportRow;
@@ -264,6 +268,8 @@ namespace Kerf.UI
         // Viewport & Pan/Zoom
         private double _zoomScale = 1.0;
         private Point _panOffset = new Point(100, 80);
+        private bool _pendingZoomToFit = false;
+        private double _pendingZoomMax = 1.0;
         public double ZoomScale { get { return _zoomScale; } set { _zoomScale = value; } }
         public Point PanOffset { get { return _panOffset; } set { _panOffset = value; } }
         private bool _isPanning = false;
@@ -524,6 +530,7 @@ namespace Kerf.UI
 
             var page = Document.GetActivePage();
             _sceneGraph.Synchronize(page);
+            FrameLoadedDocumentInViewport(page);
             RefreshCanvas();
             RefreshLayersList();
             RefreshPropertyInspector();
@@ -534,6 +541,10 @@ namespace Kerf.UI
                 BuildStateMachineInputsControls();
                 BuildStateMachineStatesGraph();
                 RefreshTimelineUI();
+            }
+            else if (_currentStudioMode == StudioMode.BehaviourLab && _behaviourLabView != null)
+            {
+                _behaviourLabView.AttachDocument(Document, () => { if (History != null) History.MarkDirty(); });
             }
         }
 
@@ -573,7 +584,11 @@ namespace Kerf.UI
 
         private void InitializeStudioUI()
         {
-            Background = KerfBrand.ObsidianBrush; // #1E082E
+            Background = KerfBrand.AppBackgroundBrush;
+            FontFamily = KerfBrand.UiFontFamily;
+            FontSize = 13;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
             AllowDrop = true;
             DragEnter += (s, e) => HandleCanvasDragOver(e);
             DragOver += (s, e) => HandleCanvasDragOver(e);
@@ -590,6 +605,7 @@ namespace Kerf.UI
 
             // 2. Main Workspace (Left Layers | Canvas | Right Inspector)
             var workspaceGrid = new Grid();
+            _workspaceGrid = workspaceGrid;
             workspaceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) }); // Left Panel (Layers)
             workspaceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Canvas
             workspaceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) }); // Right Panel (Inspector)
@@ -635,6 +651,10 @@ namespace Kerf.UI
 
             Grid.SetRow(workspaceGrid, 1);
             rootGrid.Children.Add(workspaceGrid);
+
+            _behaviourLabView = new BehaviourLabView { Visibility = Visibility.Collapsed };
+            Grid.SetRow(_behaviourLabView, 1);
+            rootGrid.Children.Add(_behaviourLabView);
 
             Content = rootGrid;
 
@@ -772,6 +792,7 @@ namespace Kerf.UI
             var windowMenu = CreateTopMenuItem("_Window");
             windowMenu.Items.Add(CreateSubMenuItem("_Design Workspace", "Alt+1", () => SwitchStudioMode(StudioMode.Design)));
             windowMenu.Items.Add(CreateSubMenuItem("_Animate Workspace", "Alt+2", () => SwitchStudioMode(StudioMode.Animate)));
+            windowMenu.Items.Add(CreateSubMenuItem("_Behaviour Lab Workspace", "Alt+3", () => SwitchStudioMode(StudioMode.BehaviourLab)));
             windowMenu.Items.Add(new Separator { Background = new SolidColorBrush(Color.FromRgb(226, 232, 240)), Margin = new Thickness(4, 2, 4, 2) });
             windowMenu.Items.Add(CreateSubMenuItem("_Layers Panel", null, () => SwitchLeftSidebarTab(false)));
             windowMenu.Items.Add(CreateSubMenuItem("_Assets Panel", null, () => SwitchLeftSidebarTab(true)));
@@ -983,6 +1004,7 @@ namespace Kerf.UI
                 "• Ctrl + E: Export Document (PNG/SVG)\n" +
                 "• Alt + 1: Design Workspace\n" +
                 "• Alt + 2: Animate Workspace\n" +
+                "• Alt + 3: Behaviour Lab Workspace\n" +
                 "• Del: Delete Selected\n" +
                 "• Ctrl + D: Duplicate Selected\n" +
                 "• Space + Drag / Middle Mouse: Pan Canvas\n" +
@@ -996,8 +1018,8 @@ namespace Kerf.UI
         {
             var border = new Border
             {
-                Background = KerfBrand.DarkSlateBrush, // #0C4247
-                BorderBrush = KerfBrand.TealBrush,     // #0A717B
+                Background = KerfBrand.PanelSurfaceBrush,
+                BorderBrush = KerfBrand.BorderSubtleBrush,
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(12, 0, 16, 0)
             };
@@ -1074,7 +1096,7 @@ namespace Kerf.UI
             _booleanToolbar.Children.Add(CreateIconButton(VectorIcons.IntersectGeometry, "Boolean Intersect", () => ApplyBoolean(BooleanOp.Intersect)));
             _booleanToolbar.Children.Add(CreateIconButton(VectorIcons.ExcludeGeometry, "Boolean Exclude", () => ApplyBoolean(BooleanOp.Exclude)));
 
-            // Right: Zoom controls, Save status, Telemetry badge, Export button
+            // Right: Zoom controls, Save status, rendering diagnostics, Export, and account menu.
             var rightStack = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -1135,9 +1157,16 @@ namespace Kerf.UI
             exportBtn.FontSize = 12;
             exportBtn.ToolTip = "Export Document (PNG/SVG) [Ctrl+E]";
 
-            // Reserve the right edge for Export first, then let diagnostic and project
+            // Keep the account menu on the far right, then reserve space for Export and
+            // let diagnostic and project
             // controls use the space left of it. The left tool strip is laid out last so
             // it cannot push Export outside the visible toolbar.
+            var accountButton = KerfAccountMenu.CreateButton();
+            accountButton.Height = 30;
+            accountButton.MinWidth = 104;
+            accountButton.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(accountButton, Dock.Right);
+            dock.Children.Add(accountButton);
             DockPanel.SetDock(exportBtn, Dock.Right);
             dock.Children.Add(exportBtn);
             DockPanel.SetDock(rightStack, Dock.Right);
@@ -3012,8 +3041,8 @@ namespace Kerf.UI
             Action<LayerNode> append = null;
             append = node =>
             {
-                if (!MatchesFilter(node)) return;
-                visible.Add(node);
+                bool matchesFilter = MatchesFilter(node);
+                if (matchesFilter) visible.Add(node);
                 if ((node.Type == ElementType.Frame || node.Type == ElementType.Group) &&
                     node.Children != null && !node.IsCollapsed)
                 {
@@ -3149,6 +3178,25 @@ namespace Kerf.UI
                 }
             };
             visit(_layerListStack);
+        }
+
+        private static bool IsLayerCardSelectionArea(DependencyObject source, Grid grid)
+        {
+            if (source == null || grid == null) return true;
+            DependencyObject current = source;
+            while (current != null && current != grid)
+            {
+                var parent = VisualTreeHelper.GetParent(current);
+                if (parent == grid)
+                {
+                    var gridChild = current as UIElement;
+                    if (gridChild == null) return false;
+                    int column = Grid.GetColumn(gridChild);
+                    return column >= 1 && column <= 3;
+                }
+                current = parent;
+            }
+            return true;
         }
 
         private Geometry GetIconForLayer(LayerNode layer)
@@ -3702,10 +3750,20 @@ namespace Kerf.UI
 
         private FrameworkElement CreateLayerCard(LayerNode layer, int depth)
         {
-            if (!MatchesFilter(layer)) return null;
+            bool isContainer = layer.Type == ElementType.Frame || layer.Type == ElementType.Group;
+            if (!MatchesFilter(layer))
+            {
+                if (!isContainer || layer.IsCollapsed || layer.Children == null || layer.Children.Count == 0) return null;
+                var filteredChildren = new StackPanel();
+                for (int i = layer.Children.Count - 1; i >= 0; i--)
+                {
+                    var child = CreateLayerCard(layer.Children[i], depth);
+                    if (child != null) filteredChildren.Children.Add(child);
+                }
+                return filteredChildren.Children.Count > 0 ? filteredChildren : null;
+            }
 
             bool isSelected = _selectedLayers.Contains(layer);
-            bool isContainer = layer.Type == ElementType.Frame || layer.Type == ElementType.Group;
             bool isRenaming = _renamingLayerId == layer.Id;
 
             var card = new Border
@@ -3943,37 +4001,54 @@ namespace Kerf.UI
 
             card.Child = grid;
 
+            bool shiftSelectionHandledOnMouseDown = false;
+
             // Selection click
             card.MouseLeftButtonUp += (s, e) =>
             {
                 if (_layerDragGestureConsumed)
                 {
                     _layerDragGestureConsumed = false;
+                    shiftSelectionHandledOnMouseDown = false;
                     e.Handled = true;
                     return;
                 }
-                if (_renamingLayerId == layer.Id) { e.Handled = true; return; }
-                Focus();
-                bool isShift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-                bool isCtrl = Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
-                SelectLayerFromLayerPanel(layer, isShift, isCtrl, true);
-            };
-
-            // Double click to rename
-            card.MouseLeftButtonDown += (s, e) =>
-            {
-                if (_renamingLayerId == layer.Id) return;
-                if (e.ClickCount == 2)
+                if (_renamingLayerId == layer.Id)
                 {
+                    shiftSelectionHandledOnMouseDown = false;
                     e.Handled = true;
-                    StartRename(layer.Id);
+                    return;
                 }
+                if (shiftSelectionHandledOnMouseDown)
+                {
+                    shiftSelectionHandledOnMouseDown = false;
+                    return;
+                }
+                Focus();
+                bool isShift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                bool isCtrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                SelectLayerFromLayerPanel(layer, isShift, isCtrl, true);
             };
 
             // Drag and Drop
             card.PreviewMouseLeftButtonDown += (s, e) =>
             {
                 _dragCardStartPoint = e.GetPosition(card);
+                if (!IsLayerCardSelectionArea(e.OriginalSource as DependencyObject, grid)) return;
+                if (_renamingLayerId == layer.Id) return;
+                if (e.ClickCount == 2)
+                {
+                    e.Handled = true;
+                    StartRename(layer.Id);
+                    return;
+                }
+
+                bool isShift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                if (!isShift) return;
+                Focus();
+                bool isCtrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                SelectLayerFromLayerPanel(layer, true, isCtrl, false);
+                shiftSelectionHandledOnMouseDown = true;
             };
 
             card.PreviewMouseMove += (s, e) =>
@@ -3983,8 +4058,8 @@ namespace Kerf.UI
                     Point cur = e.GetPosition(card);
                     if (Math.Abs(cur.X - _dragCardStartPoint.X) > 4 || Math.Abs(cur.Y - _dragCardStartPoint.Y) > 4)
                     {
-                        bool isShift = Keyboard.IsKeyDown(Key.LeftShift) || Keyboard.IsKeyDown(Key.RightShift);
-                        bool isCtrl = Keyboard.IsKeyDown(Key.LeftCtrl) || Keyboard.IsKeyDown(Key.RightCtrl);
+                        bool isShift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                        bool isCtrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
                         if (!_selectedLayers.Contains(layer) || isShift || isCtrl)
                             SelectLayerFromLayerPanel(layer, isShift, isCtrl, false);
 
@@ -12876,6 +12951,10 @@ namespace Kerf.UI
             // explicitly crossed its sticky boundary.
             if (target == null && source == null && !detach) return;
             bool changed = false;
+            bool insertingIntoAutoLayout = target != null && target.AutoLayout != null && target.AutoLayout.Mode != AutoLayoutMode.None;
+            int nextAutoLayoutInsertionIndex = _autoLayoutDropIndex;
+            bool openedBatch = moving.Count > 1 && !History.IsBatching;
+            if (openedBatch) History.BeginBatch("Move Layers Into Layout");
             foreach (var layer in moving)
             {
                 if (layer == null || (target != null && (target == layer || Kerf.Model.Page.IsDescendant(layer, target)))) continue;
@@ -12896,8 +12975,8 @@ namespace Kerf.UI
                 }
 
                 int newIndex;
-                if (target != null && target.AutoLayout != null && target.AutoLayout.Mode != AutoLayoutMode.None)
-                    newIndex = Math.Max(0, Math.Min(_autoLayoutDropIndex, newContainer.Count));
+                if (insertingIntoAutoLayout)
+                    newIndex = Math.Max(0, Math.Min(nextAutoLayoutInsertionIndex, newContainer.Count));
                 else if (target != null)
                     newIndex = newContainer.Count;
                 else
@@ -12905,23 +12984,16 @@ namespace Kerf.UI
 
                 if (target != null && (target.AutoLayout == null || target.AutoLayout.Mode == AutoLayoutMode.None) && oldParentId == newParentId)
                     continue;
-                if (oldParentId == newParentId && oldIndex == newIndex && layer.IgnoreAutoLayout == newIgnoreAutoLayout) continue;
-                Action refresh = () =>
+                if (oldParentId == newParentId && oldIndex == newIndex && layer.IgnoreAutoLayout == newIgnoreAutoLayout)
                 {
-                    if (oldParent != null && oldParent.AutoLayout != null && oldParent.AutoLayout.Mode != AutoLayoutMode.None)
-                        AutoLayoutEngine.ReflowRecursive(oldParent);
-                    if (target != null && target.AutoLayout != null && target.AutoLayout.Mode != AutoLayoutMode.None)
-                        AutoLayoutEngine.ReflowRecursive(target);
-                    _sceneGraph.Synchronize(page);
-                    if (oldParent != null) InvalidateLayoutFrameVisuals(oldParent);
-                    if (target != null) InvalidateLayoutFrameVisuals(target);
-                    InvalidateLayoutFrameVisuals(layer);
-                    RefreshLayersList();
-                    RefreshCanvas();
-                };
-                History.Execute(new ReorderLayerCommand(page, layer, oldParentId, oldIndex, newParentId, newIndex, refresh, newIgnoreAutoLayout));
+                    if (insertingIntoAutoLayout) nextAutoLayoutInsertionIndex = newIndex + 1;
+                    continue;
+                }
+                History.Execute(new ReorderLayerCommand(page, layer, oldParentId, oldIndex, newParentId, newIndex, null, newIgnoreAutoLayout));
+                if (insertingIntoAutoLayout) nextAutoLayoutInsertionIndex = newIndex + 1;
                 changed = true;
             }
+            if (openedBatch) History.EndBatch();
 
             // Every auto-layout drop resolves to a slot, so child bounds always return to layout control.
             if (!detach && target != null && target.AutoLayout != null && target.AutoLayout.Mode != AutoLayoutMode.None)
@@ -12934,6 +13006,7 @@ namespace Kerf.UI
                 _sceneGraph.Synchronize(page);
                 foreach (var layer in moving) InvalidateLayoutFrameVisuals(layer);
                 RefreshLayersList();
+                RefreshCanvas();
             }
             else if (target != null && target.AutoLayout != null && target.AutoLayout.Mode != AutoLayoutMode.None)
             {
@@ -14885,6 +14958,7 @@ namespace Kerf.UI
                         {
                             var clone = orig.Clone();
                             clone.Name = orig.Name;
+                            AssignNumberedShapeNames(clone, page, new HashSet<int>());
                             LayerNode parent;
                             var container = page.FindContainer(orig, out parent);
                             if (parent != null) orig.ParentId = parent.Id;
@@ -15321,6 +15395,7 @@ namespace Kerf.UI
                                 }
                                 RefreshCanvas();
                                 RefreshPropertyInspector();
+                                RefreshLayersList();
                             }
                             else
                             {
@@ -15347,6 +15422,7 @@ namespace Kerf.UI
                                         foreach (var n in afterBounds.Keys) _sceneGraph.InvalidateNode(n.Id);
                                         RefreshCanvas();
                                         RefreshPropertyInspector();
+                                        RefreshLayersList();
                                     });
                                 History.Execute(cmd);
                             }
@@ -15386,6 +15462,7 @@ namespace Kerf.UI
                                     foreach (var n in afterPositions.Keys) _sceneGraph.InvalidateNode(n.Id);
                                     RefreshCanvas();
                                     RefreshPropertyInspector();
+                                    RefreshLayersList();
                                 });
                             History.Execute(cmd);
                             if (_currentStudioMode == StudioMode.Animate)
@@ -15474,6 +15551,52 @@ namespace Kerf.UI
             e.Handled = true;
         }
 
+        private static bool IsNumberedShape(ElementType type)
+        {
+            return type == ElementType.Rectangle || type == ElementType.Ellipse ||
+                   type == ElementType.Star || type == ElementType.Polygon ||
+                   type == ElementType.Line || type == ElementType.Arrow ||
+                   type == ElementType.Path;
+        }
+
+        private static int GetShapeNamePrefix(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return 0;
+            int length = 0;
+            while (length < name.Length && char.IsDigit(name[length])) length++;
+            if (length == 0 || length == name.Length || !char.IsWhiteSpace(name[length])) return 0;
+            int number;
+            return int.TryParse(name.Substring(0, length), out number) ? number : 0;
+        }
+
+        private string GetNextShapeLayerName(ElementType type, Kerf.Model.Page page, ISet<int> reservedNumbers = null)
+        {
+            if (!IsNumberedShape(type)) return type.ToString();
+            int highestNumber = 0;
+            if (page != null)
+            {
+                foreach (var layer in page.GetAllLayersFlat())
+                    if (layer != null && IsNumberedShape(layer.Type))
+                        highestNumber = Math.Max(highestNumber, GetShapeNamePrefix(layer.Name));
+            }
+            if (reservedNumbers != null && reservedNumbers.Count > 0)
+                highestNumber = Math.Max(highestNumber, reservedNumbers.Max());
+
+            int nextNumber = highestNumber + 1;
+            if (reservedNumbers != null) reservedNumbers.Add(nextNumber);
+            return nextNumber + " " + type;
+        }
+
+        private void AssignNumberedShapeNames(LayerNode root, Kerf.Model.Page page, ISet<int> reservedNumbers)
+        {
+            if (root == null) return;
+            if (IsNumberedShape(root.Type))
+                root.Name = GetNextShapeLayerName(root.Type, page, reservedNumbers);
+            if (root.Children == null) return;
+            foreach (var child in root.Children)
+                AssignNumberedShapeNames(child, page, reservedNumbers);
+        }
+
         private void StartCreatingShape(ToolType tool, Point canvasPt)
         {
             _isDrawingNew = true;
@@ -15494,10 +15617,11 @@ namespace Kerf.UI
                 case ToolType.Arrow: elemType = ElementType.Arrow; break;
             }
 
+            var page = Document.GetActivePage();
             _drawingNode = new LayerNode
             {
                 Type = elemType,
-                Name = elemType.ToString(),
+                Name = GetNextShapeLayerName(elemType, page),
                 X = canvasPt.X,
                 Y = canvasPt.Y,
                 Width = (elemType == ElementType.Text) ? 140 : 10,
@@ -15519,7 +15643,6 @@ namespace Kerf.UI
                 };
             }
 
-            var page = Document.GetActivePage();
             var target = InsertionTargetResolver.ResolveTarget(page, _selectedLayers);
             InsertionTargetResolver.InsertObject(page, target, _drawingNode, reflowAutoLayout: false);
             _sceneGraph.Synchronize(page);
@@ -15587,7 +15710,7 @@ namespace Kerf.UI
                 _activePenNode = new LayerNode
                 {
                     Type = ElementType.Path,
-                    Name = "Pen Path",
+                    Name = GetNextShapeLayerName(ElementType.Path, page),
                     X = canvasPt.X,
                     Y = canvasPt.Y,
                     Width = 10,
@@ -17156,34 +17279,80 @@ namespace Kerf.UI
             var page = Document.GetActivePage();
             if (page == null) return;
 
-            var layer = _selectedLayers[0];
-            LayerNode parent;
-            var container = page.FindContainer(layer, out parent);
-            if (container == null) return;
-
-            int idx = container.IndexOf(layer);
-            if (idx < 0) return;
-
-            int targetIdx;
-            if (toExtremes)
+            var selectedByContainer = new Dictionary<List<LayerNode>, List<LayerNode>>();
+            var requestedLayers = _selectedLayers.Distinct().ToList();
+            var zOrderLayers = requestedLayers.Where(layer =>
+                !requestedLayers.Any(ancestor => ancestor != layer && Kerf.Model.Page.IsDescendant(ancestor, layer))).ToList();
+            foreach (var layer in zOrderLayers)
             {
-                targetIdx = up ? container.Count - 1 : 0;
-            }
-            else
-            {
-                targetIdx = up ? idx + 1 : idx - 1;
+                LayerNode parent;
+                var container = page.FindContainer(layer, out parent);
+                if (container == null) continue;
+                if (!selectedByContainer.ContainsKey(container)) selectedByContainer[container] = new List<LayerNode>();
+                selectedByContainer[container].Add(layer);
             }
 
-            if (targetIdx >= 0 && targetIdx < container.Count && targetIdx != idx)
+            var commands = new List<Kerf.Engine.ICommand>();
+            foreach (var pair in selectedByContainer)
             {
+                var container = pair.Key;
+                var selected = new HashSet<LayerNode>(pair.Value);
+                LayerNode parent;
+                page.FindContainer(pair.Value[0], out parent);
                 string parentId = parent != null ? parent.Id : null;
-                History.Execute(new ReorderLayerCommand(page, layer, parentId, idx, parentId, targetIdx, () =>
+
+                if (toExtremes)
                 {
-                    _sceneGraph.Synchronize(page);
-                    RefreshCanvas();
-                    RefreshLayersList();
-                }));
+                    var orderedSelection = container.Where(selected.Contains).ToList();
+                    var unselected = container.Where(layer => !selected.Contains(layer)).ToList();
+                    var finalOrder = up
+                        ? unselected.Concat(orderedSelection).ToList()
+                        : orderedSelection.Concat(unselected).ToList();
+                    if (!container.SequenceEqual(finalOrder))
+                    {
+                        int insertionIndex = up ? unselected.Count : 0;
+                        commands.Add(new ReorderLayersCommand(page, orderedSelection, parentId, insertionIndex, null));
+                    }
+                    continue;
+                }
+
+                // Move each selected layer one sibling at a time, while keeping the
+                // relative order of the selection stable.
+                var simulatedOrder = container.ToList();
+                if (up)
+                {
+                    for (int i = simulatedOrder.Count - 2; i >= 0; i--)
+                    {
+                        if (!selected.Contains(simulatedOrder[i]) || selected.Contains(simulatedOrder[i + 1])) continue;
+                        var layer = simulatedOrder[i];
+                        simulatedOrder.RemoveAt(i);
+                        simulatedOrder.Insert(i + 1, layer);
+                        commands.Add(new ReorderLayerCommand(page, layer, parentId, i, parentId, i + 1, null));
+                    }
+                }
+                else
+                {
+                    for (int i = 1; i < simulatedOrder.Count; i++)
+                    {
+                        if (!selected.Contains(simulatedOrder[i]) || selected.Contains(simulatedOrder[i - 1])) continue;
+                        var layer = simulatedOrder[i];
+                        simulatedOrder.RemoveAt(i);
+                        simulatedOrder.Insert(i - 1, layer);
+                        commands.Add(new ReorderLayerCommand(page, layer, parentId, i, parentId, i - 1, null));
+                    }
+                }
             }
+
+            if (commands.Count == 0) return;
+            bool openedBatch = commands.Count > 1 && !History.IsBatching;
+            if (openedBatch) History.BeginBatch("Reorder Layers");
+            foreach (var command in commands) History.Execute(command);
+            if (openedBatch) History.EndBatch();
+
+            _sceneGraph.Synchronize(page);
+            RefreshCanvas();
+            RefreshLayersList();
+            RefreshPropertyInspector();
         }
 
         private static void OffsetLayerSubtree(LayerNode layer, double dx, double dy)
@@ -17246,6 +17415,7 @@ namespace Kerf.UI
             {
                 var clone = orig.Clone();
                 clone.Name = orig.Name;
+                AssignNumberedShapeNames(clone, page, new HashSet<int>());
 
                 LayerNode parent;
                 var container = page.FindContainer(orig, out parent);
@@ -17839,7 +18009,48 @@ namespace Kerf.UI
             RefreshCanvas();
         }
 
+        private void FrameLoadedDocumentInViewport(Kerf.Model.Page page)
+        {
+            if (page == null || page.Layers == null || page.Layers.Count == 0)
+            {
+                _pendingZoomToFit = false;
+                _zoomScale = 1.0;
+                _panOffset = new Point(100, 80);
+                if (_zoomPercentBlock != null) _zoomPercentBlock.Text = "100%";
+                return;
+            }
+
+            if (_canvasHost != null && _canvasHost.ActualWidth > 16 && _canvasHost.ActualHeight > 16)
+            {
+                _pendingZoomToFit = false;
+                ZoomToFit(1.0);
+            }
+            else
+            {
+                _zoomScale = 1.0;
+                _panOffset = new Point(100, 80);
+                _pendingZoomMax = 1.0;
+                _pendingZoomToFit = true;
+            }
+        }
+
+        internal void HandleCanvasHostSizeChanged()
+        {
+            if (_pendingZoomToFit && _canvasHost != null && _canvasHost.ActualWidth > 16 && _canvasHost.ActualHeight > 16)
+            {
+                _pendingZoomToFit = false;
+                ZoomToFit(_pendingZoomMax);
+                return;
+            }
+            RefreshCanvas();
+        }
+
         public void ZoomToFit()
+        {
+            ZoomToFit(4.0);
+        }
+
+        public void ZoomToFit(double maxZoom)
         {
             if (Document == null || _canvasHost == null) return;
             var page = Document.GetActivePage();
@@ -17848,7 +18059,7 @@ namespace Kerf.UI
             var all = page.GetAllLayersFlat().ToList();
             if (all.Count == 0) return;
             var bounds = TransformEngine.UnionBounds(all);
-            ZoomToBounds(bounds);
+            ZoomToBounds(bounds, maxZoom);
         }
 
         public void ZoomToSelection()
@@ -17859,18 +18070,24 @@ namespace Kerf.UI
                 return;
             }
             var bounds = TransformEngine.UnionBounds(_selectedLayers);
-            ZoomToBounds(bounds);
+            ZoomToBounds(bounds, 4.0);
         }
 
-        private void ZoomToBounds(Rect bounds)
+        private void ZoomToBounds(Rect bounds, double maxZoom = 4.0)
         {
-            if (_canvasHost == null || bounds.Width <= 0 || bounds.Height <= 0) return;
+            if (_canvasHost == null || bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) return;
+            if (_canvasHost.ActualWidth <= 16 || _canvasHost.ActualHeight <= 16)
+            {
+                _pendingZoomMax = maxZoom;
+                _pendingZoomToFit = true;
+                return;
+            }
             double availW = Math.Max(100, _canvasHost.ActualWidth - 120);
             double availH = Math.Max(100, _canvasHost.ActualHeight - 120);
 
             double scaleX = availW / bounds.Width;
             double scaleY = availH / bounds.Height;
-            double fitZoom = Math.Max(0.1, Math.Min(4.0, Math.Min(scaleX, scaleY)));
+            double fitZoom = Math.Max(0.1, Math.Min(maxZoom, Math.Min(scaleX, scaleY)));
 
             _zoomScale = fitZoom;
             _panOffset.X = (_canvasHost.ActualWidth / 2.0) - (bounds.X + bounds.Width / 2.0) * fitZoom;
@@ -18079,6 +18296,7 @@ namespace Kerf.UI
             if (combined != null)
             {
                 var page = Document.GetActivePage();
+                combined.Name = GetNextShapeLayerName(combined.Type, page);
                 var toDelete = new List<LayerNode>(_selectedLayers);
                 page.Layers.Add(combined);
                 foreach (var del in toDelete) page.Layers.Remove(del);
@@ -18209,6 +18427,13 @@ namespace Kerf.UI
             bool isShift = (Keyboard.Modifiers & ModifierKeys.Shift) == ModifierKeys.Shift;
             bool isAlt = (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt || Keyboard.IsKeyDown(Key.LeftAlt) || Keyboard.IsKeyDown(Key.RightAlt);
             Key shortcutKey = e.Key == Key.System ? e.SystemKey : e.Key;
+
+            if (isAlt && !isCtrl && !isShift)
+            {
+                if (shortcutKey == Key.D1) { SwitchStudioMode(StudioMode.Design); e.Handled = true; return; }
+                if (shortcutKey == Key.D2) { SwitchStudioMode(StudioMode.Animate); e.Handled = true; return; }
+                if (shortcutKey == Key.D3) { SwitchStudioMode(StudioMode.BehaviourLab); e.Handled = true; return; }
+            }
 
             if (_currentStudioMode == StudioMode.Animate)
             {
@@ -18631,8 +18856,26 @@ namespace Kerf.UI
             _animateTabButton.Child = animateText;
             _animateTabButton.MouseLeftButtonUp += (s, e) => SwitchStudioMode(StudioMode.Animate);
 
+            _behaviourLabTabButton = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = Brushes.Transparent,
+                Padding = new Thickness(12, 4, 12, 4),
+                Cursor = Cursors.Hand
+            };
+            var labText = new TextBlock
+            {
+                Text = "Behaviour Lab",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = KerfBrand.TextMutedBrush
+            };
+            _behaviourLabTabButton.Child = labText;
+            _behaviourLabTabButton.MouseLeftButtonUp += (s, e) => SwitchStudioMode(StudioMode.BehaviourLab);
+
             stack.Children.Add(_designTabButton);
             stack.Children.Add(_animateTabButton);
+            stack.Children.Add(_behaviourLabTabButton);
             pill.Child = stack;
             return pill;
         }
@@ -18640,24 +18883,65 @@ namespace Kerf.UI
         public void SwitchStudioMode(StudioMode mode)
         {
             if (_currentStudioMode == mode) return;
+            StudioMode previousMode = _currentStudioMode;
             _currentStudioMode = mode;
+
+            if (previousMode == StudioMode.BehaviourLab && _behaviourLabView != null)
+            {
+                _behaviourLabView.OnDeactivated();
+                _behaviourLabView.Visibility = Visibility.Collapsed;
+            }
+            if (previousMode == StudioMode.Animate && mode != StudioMode.Animate)
+            {
+                PauseAnimation();
+                RestoreAnimationRestPose();
+                _animationRestPose.Clear();
+                _animationNodesById.Clear();
+                if (_timelineController != null) _timelineController.UseStateMachine = false;
+            }
+
+            if (_designTabButton != null)
+            {
+                bool active = mode == StudioMode.Design;
+                _designTabButton.Background = active ? KerfBrand.MintBrush : Brushes.Transparent;
+                var dt = _designTabButton.Child as TextBlock;
+                if (dt != null) dt.Foreground = active ? KerfBrand.TextBlackBrush : KerfBrand.TextMutedBrush;
+            }
+            if (_animateTabButton != null)
+            {
+                bool active = mode == StudioMode.Animate;
+                _animateTabButton.Background = active ? KerfBrand.MintBrush : Brushes.Transparent;
+                var at = _animateTabButton.Child as TextBlock;
+                if (at != null) at.Foreground = active ? KerfBrand.TextBlackBrush : KerfBrand.TextMutedBrush;
+            }
+            if (_behaviourLabTabButton != null)
+            {
+                bool active = mode == StudioMode.BehaviourLab;
+                _behaviourLabTabButton.Background = active ? KerfBrand.MintBrush : Brushes.Transparent;
+                var bt = _behaviourLabTabButton.Child as TextBlock;
+                if (bt != null) bt.Foreground = active ? KerfBrand.TextBlackBrush : KerfBrand.TextMutedBrush;
+            }
+
+            if (mode == StudioMode.BehaviourLab)
+            {
+                if (_defaultInterpolationPanel != null) _defaultInterpolationPanel.Visibility = Visibility.Collapsed;
+                if (_timelinePanel != null) _timelinePanel.Visibility = Visibility.Collapsed;
+                if (_workspaceGrid != null) _workspaceGrid.Visibility = Visibility.Collapsed;
+                if (_behaviourLabView != null)
+                {
+                    _behaviourLabView.Visibility = Visibility.Visible;
+                    _behaviourLabView.AttachDocument(Document, () => { if (History != null) History.MarkDirty(); });
+                }
+                return;
+            }
+
+            if (_workspaceGrid != null) _workspaceGrid.Visibility = Visibility.Visible;
+
             if (mode == StudioMode.Animate)
             {
                 if (_defaultInterpolationPanel != null)
                     _defaultInterpolationPanel.Visibility = _isAssetsTabActive ? Visibility.Collapsed : Visibility.Visible;
                 UpdateDefaultInterpolationFromSelection();
-                if (_designTabButton != null)
-                {
-                    _designTabButton.Background = Brushes.Transparent;
-                    var dt = _designTabButton.Child as TextBlock;
-                    if (dt != null) dt.Foreground = KerfBrand.TextMutedBrush;
-                }
-                if (_animateTabButton != null)
-                {
-                    _animateTabButton.Background = KerfBrand.MintBrush;
-                    var at = _animateTabButton.Child as TextBlock;
-                    if (at != null) at.Foreground = KerfBrand.TextBlackBrush;
-                }
 
                 if (_timelinePanel != null)
                 {
@@ -18693,24 +18977,6 @@ namespace Kerf.UI
             else
             {
                 if (_defaultInterpolationPanel != null) _defaultInterpolationPanel.Visibility = Visibility.Collapsed;
-                PauseAnimation();
-                RestoreAnimationRestPose();
-                _animationRestPose.Clear();
-                _animationNodesById.Clear();
-                if (_timelineController != null) _timelineController.UseStateMachine = false;
-                if (_designTabButton != null)
-                {
-                    _designTabButton.Background = KerfBrand.MintBrush;
-                    var dt = _designTabButton.Child as TextBlock;
-                    if (dt != null) dt.Foreground = KerfBrand.TextBlackBrush;
-                }
-                if (_animateTabButton != null)
-                {
-                    _animateTabButton.Background = Brushes.Transparent;
-                    var at = _animateTabButton.Child as TextBlock;
-                    if (at != null) at.Foreground = KerfBrand.TextMutedBrush;
-                }
-
                 if (_timelinePanel != null)
                 {
                     _timelinePanel.Visibility = Visibility.Collapsed;
@@ -28430,7 +28696,7 @@ namespace Kerf.UI
             MouseWheel += (s, e) => _studio.HandleCanvasMouseWheel(e.GetPosition(this), e.Delta);
             IsManipulationEnabled = true;
             ManipulationDelta += (s, e) => _studio.HandleCanvasManipulationDelta(e);
-            SizeChanged += (s, e) => _studio.RefreshCanvas();
+            SizeChanged += (s, e) => _studio.HandleCanvasHostSizeChanged();
             MouseLeave += (s, e) => _studio.HandleCanvasMouseLeave();
         }
 

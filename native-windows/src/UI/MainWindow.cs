@@ -86,8 +86,12 @@ namespace Kerf.UI
             Left = Math.Max(SystemParameters.WorkArea.Left, SystemParameters.WorkArea.Left + (workW - Width) / 2);
             Top = Math.Max(SystemParameters.WorkArea.Top, SystemParameters.WorkArea.Top + Math.Max(10, (workH - Height) / 4));
 
-            Background = KerfBrand.ObsidianBrush; // #1E082E
+            Background = KerfBrand.AppBackgroundBrush;
             Foreground = KerfBrand.TextWhiteBrush;
+            FontFamily = KerfBrand.UiFontFamily;
+            FontSize = 13;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
             Icon = KerfLogo.GetLogoImageSource();
 
             // Frameless modern window with Aero Snap & resizing support
